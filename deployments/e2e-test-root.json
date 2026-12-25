@@ -1,12 +1,16 @@
 {
   "note": "Test contract that trusts a private test root, not the ICANN root. The domains are fake; the transactions are real.",
-  "contract": "CAG3JPMJ4EFCDCWQKANAZQBSJKUDLN7KNIOT5ZX3S5RAPNZNALRDEOBP",
-  "ranAt": "2026-12-25T13:02:02.894Z",
+  "contract": "CDHQEEO7DWVOWXA5AGSJ5G2UOCHLVPITL5I27UAJXK5FBYIH4IFGO7RU",
+  "ranAt": "2026-12-25T15:03:44.407Z",
   "transactions": {
-    "hold": "82eec681df3d6baa37d9b3565357e76af51a1a52e1229dbf83f272cc2240384e",
-    "claim": "f3989b6967d2990a0ad8b3bc335c39ecbecca1d51d885556ff8fe2447d49c766",
-    "pay": "764ea57f3dd9be38c421a2588aaf89fa2fd718c8cdf0da4089164569c7100463",
-    "payEd25519": "7c2f6284516e1ca39b6e5d9d505ab1c56a89a7a4872208320f46b9f7e3653a98",
-    "refund": "b08a45f968d4bd7bdbd7a444da49619dd9264309458059743f7a89a320dda717"
+    "hold": "9819a1c92cefd1fe43ff0419247cc4f4e880bd0300a6ba8fdb626f5f56b13a80",
+    "passkeyHold": "5d77f7d3a9f99f890c5a8a04804d1a4df023869293479ba900609adc0bd02249",
+    "claim": "f1ba1ff53d8ebbacc7789cd91fa53aec591c1a236e44923409caa07b5cafd821",
+    "pay": "e80793c23751a53f016b4b954db802acf9eaadca89f7dcaf6a8f9e36498196be",
+    "passkeyPay": "87573184513858b93305c2785fd6f2b96335ce61328c29208885a3567e58c8e0",
+    "payUsdc": "f60b52dd487d7946b4163233b2f8993a853930a982db1c4589d34fccf323a45f",
+    "payEd25519": "e56bc10363b4234dafb9f4d6d007fc2736e3cbea2b9e9eabedb249f26d15a984",
+    "refund": "2fb5c56cde10f6a9cbdb7deb684d14d1dcff4021fe9077f02421dd02c34147d5",
+    "passkeyRefund": "35832bb1f39fc9122fd7f6eae80983ab33eade9a7bcbd39c12036923a8deecc4"
   }
 }

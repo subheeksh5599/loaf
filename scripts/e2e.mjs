@@ -6,12 +6,13 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import assert from "node:assert/strict";
 import * as S from "@stellar/stellar-sdk";
-import { assertPayment, calls, formatAmount, NETWORKS } from "../lib/loaf.mjs";
+import { approvalPayload, assertApproval, assertPayment, calls, formatAmount, NETWORKS, signApproval } from "../lib/loaf.mjs";
 import { createApp } from "../server/app.mjs";
 import { createChain } from "../server/chain.mjs";
 import { createKeeper } from "../server/keeper.mjs";
 import { createStore } from "../server/store.mjs";
 import { fakeDns } from "../test/fake-dns.mjs";
+import { passkey } from "../test/passkey.mjs";
 
 const network = { name: "testnet", ...NETWORKS.testnet };
 const sleep = (s) => new Promise((r) => setTimeout(r, s * 1000));
@@ -42,13 +43,23 @@ async function boot() {
 await boot();
 const get = async (p, o) => (await fetch(url + p, o)).json();
 const post = (p, b) => get(p, { method: "POST", body: JSON.stringify(b) });
-const xlm = (k) => chain.read(new S.Contract(network.tokens.XLM).call("balance", new S.Address(k.publicKey()).toScVal()));
+const balance = (token, who) => chain.read(new S.Contract(network.tokens[token]).call("balance", new S.Address(who).toScVal()));
+const xlm = (k) => balance("XLM", k.publicKey());
+async function classic(k, ...operations) {
+  const b = new S.TransactionBuilder(await chain.server.getAccount(k.publicKey()), { fee: "10000", networkPassphrase: network.passphrase }).setTimeout(120);
+  operations.forEach((o) => b.addOperation(o));
+  const tx = b.build();
+  tx.sign(k);
+  const r = await chain.submit(tx);
+  assert.equal(r.status, "success", r.error?.message);
+}
 const proof = {};
 
 async function order(mode, domain, amount, extra) {
-  const prepared = await post("/payments", { mode, from: payer.publicKey(), domain, token: "XLM", amount, ...extra });
+  const token = extra?.token ?? "XLM";
+  const prepared = await post("/payments", { mode, from: payer.publicKey(), domain, token, amount, ...extra });
   if (prepared.error) return prepared;
-  const tx = assertPayment(prepared.xdr, { passphrase: network.passphrase, contract, mode, from: payer.publicKey(), domain, token: network.tokens.XLM, amount });
+  const tx = assertPayment(prepared.xdr, { passphrase: network.passphrase, contract, mode, from: payer.publicKey(), domain, token: network.tokens[token], amount });
   tx.sign(payer);
   return { signed: tx.toXDR(), sent: await post("/transactions", { xdr: tx.toXDR() }) };
 }
@@ -74,6 +85,23 @@ short.sign(payer);
 const silent = await chain.submit(short);
 assert.equal(silent.status, "success");
 
+// A passkey wallet. It holds no key a server could use, and never pays a network fee.
+const phone = passkey();
+const wallet = execFileSync("stellar", ["contract", "deploy", "--wasm", "target/wasm32v1-none/release/test_wallet.wasm", "--source", "loaf-deployer", "--network", "testnet", "--", "--key", phone.publicKey.toString("hex")], { stdio: ["ignore", "pipe", "ignore"] }).toString().trim();
+{
+  const tx = S.TransactionBuilder.fromXDR(await chain.prepare(payer.publicKey(), new S.Contract(network.tokens.XLM).call("transfer", new S.Address(payer.publicKey()).toScVal(), new S.Address(wallet).toScVal(), S.nativeToScVal(100_000_000n, { type: "i128" }))), network.passphrase);
+  tx.sign(payer);
+  assert.equal((await chain.submit(tx)).status, "success");
+}
+assert.equal(await balance("XLM", wallet), 100_000_000n);
+const walletDeadline = Math.floor(Date.now() / 1000) + 320;
+const rawHold = await chain.approval(wallet, ops.hold(wallet, "silent.test", network.tokens.XLM, 30_000_000n, BigInt(walletDeadline)));
+assertApproval(rawHold, { contract, mode: "hold", from: wallet, domain: "silent.test", token: network.tokens.XLM, amount: "3" });
+const walletHold = await post("/transactions", { approval: signApproval(rawHold, phone.answer(approvalPayload(rawHold, network.passphrase))) });
+assert.equal(walletHold.status, "success", JSON.stringify(walletHold));
+proof.passkeyHold = walletHold.hash;
+console.log("passkey wallet held 3 XLM", walletHold.hash);
+
 // 2. The shop adds its record. The keeper delivers the money without anyone asking.
 let before = await xlm(shop);
 dns.set("shop.test", [`v=loaf1 addr=${shop.publicKey()}`]);
@@ -91,6 +119,43 @@ assert.deepEqual([paid.sent.status, paid.sent.to], ["success", shop.publicKey()]
 assert.equal(await xlm(shop) - before, 12_500_000n);
 proof.pay = paid.sent.hash;
 console.log("paid shop.test 1.25 XLM directly", paid.sent.hash);
+
+// 3b. The same shop, paid by the passkey wallet.
+{
+  const asked = { mode: "pay", from: wallet, domain: "shop.test", token: "XLM", amount: "2" };
+  const p = await post("/payments", asked);
+  assertApproval(p.approval, { ...asked, contract, token: network.tokens.XLM, to: shop.publicKey() });
+  const relayerBefore = await xlm(relayer);
+  const thief = await post("/transactions", { approval: signApproval(p.approval, passkey().answer(approvalPayload(p.approval, network.passphrase))) });
+  assert.ok(thief.error, "another passkey must be refused");
+  const reused = await post("/transactions", { approval: signApproval(p.approval, phone.answer(Buffer.alloc(32))) });
+  assert.ok(reused.error, "a signature for something else must be refused");
+  assert.equal(await xlm(relayer), relayerBefore, "refusals must cost nothing");
+  console.log("wrong passkey and reused signature refused:", thief.error.code, reused.error.code);
+
+  before = await xlm(shop);
+  const signed = signApproval(p.approval, phone.answer(approvalPayload(p.approval, network.passphrase)));
+  const [one, two] = await Promise.all([post("/transactions", { approval: signed }), post("/transactions", { approval: signed })]);
+  assert.deepEqual([one.status, two.status, one.hash], ["success", "success", two.hash]);
+  assert.equal(await xlm(shop) - before, 20_000_000n);
+  assert.equal(await balance("XLM", wallet), 50_000_000n, "the wallet pays the amount and no fee");
+  proof.passkeyPay = one.hash;
+  console.log("passkey wallet paid shop.test 2 XLM, sent twice, charged once", one.hash);
+}
+
+// 3c. USDC: Circle's testnet token, bought on the testnet exchange.
+{
+  const usdc = new S.Asset("USDC", "GBBD47IF6LWK7P7MDEVSCWR7DPUWV3NY3DTQEVFL4NAT4AQH3ZLLFLA5");
+  assert.equal(usdc.contractId(network.passphrase), network.tokens.USDC);
+  await classic(payer, S.Operation.changeTrust({ asset: usdc }), S.Operation.pathPaymentStrictReceive({ sendAsset: S.Asset.native(), sendMax: "100", destination: payer.publicKey(), destAsset: usdc, destAmount: "5", path: [] }));
+  assert.equal((await order("pay", "shop.test", "2.5", { token: "USDC" })).error.code, "no-trustline");
+  await classic(shop, S.Operation.changeTrust({ asset: usdc }));
+  const usd = await order("pay", "shop.test", "2.5", { token: "USDC" });
+  assert.equal(usd.sent.status, "success");
+  assert.deepEqual([await balance("USDC", shop.publicKey()), await balance("USDC", payer.publicKey())], [25_000_000n, 25_000_000n]);
+  proof.payUsdc = usd.sent.hash;
+  console.log("paid shop.test 2.5 USDC", usd.sent.hash);
+}
 
 // 4. The shop moves to a new address, then an attacker replays the old, still signed record.
 dns.set("shop.test", [`v=loaf1 addr=${shop2.publicKey()}`]);
@@ -117,8 +182,15 @@ assert.ok(refunded.settledAt >= deadline);
 proof.refund = refunded.settledTx;
 console.log("silent.test refunded automatically", refunded.settledTx);
 
-const list = await until("the index", async () => { const l = (await get(`/accounts/${payer.publicKey()}/payments`)).payments; return l.length === 5 && l; }, 40);
-assert.deepEqual(list.map((p) => p.status).sort(), ["claimed", "paid", "paid", "paid", "refunded"]);
+const back = await until("the passkey wallet's refund", async () => { const p = await get(`/payments/${wallet}/${walletHold.number}`); return p.status === "refunded" && p; }, 200);
+assert.equal(await balance("XLM", wallet), 80_000_000n);
+proof.passkeyRefund = back.settledTx;
+console.log("passkey wallet refunded automatically", back.settledTx);
+// Resending the very first payment, long after it settled, must still say it worked.
+assert.deepEqual([(await post("/transactions", { xdr: held.signed })).status, (await get(`/accounts/${wallet}/payments`)).payments.length], ["success", 2]);
+
+const list = await until("the index", async () => { const l = (await get(`/accounts/${payer.publicKey()}/payments`)).payments; return l.length === 6 && l; }, 40);
+assert.deepEqual(list.map((p) => p.status).sort(), ["claimed", "paid", "paid", "paid", "paid", "refunded"]);
 assert.equal(await chain.read(new S.Contract(network.tokens.XLM).call("balance", new S.Address(contract).toScVal())), 0n);
 const health = await get("/health");
 assert.ok(health.ok);
