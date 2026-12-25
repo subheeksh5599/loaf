@@ -27,11 +27,14 @@ The steps are the same, but `POST /payments` returns `approval` instead of `xdr`
 
 | status | Meaning | Also returned |
 |---|---|---|
-| `ready` | Can be paid now | `address`, `signedBy`, `signedAt`, `expiresAt` |
+| `ready` | Can be paid now | `address`, `signedBy`, `signedAt`, `expiresAt`, `firstTime` |
+| `changed` | The address changed recently. Direct payment is paused, money can wait | `address`, `previousAddress`, `readyAt` |
 | `no-record` | Signed, but no payment record | |
 | `unsigned` | DNSSEC is off. Never paid directly | `enableDnssec: { provider, step, url }` |
 | `not-registered` | The domain does not exist. Cannot be paid or held for | |
 | `ambiguous-record`, `bad-record`, `wildcard`, `algorithm`, `expired`, `bad-proof` | The record cannot be used | |
+
+`warnings` lists reasons to look twice (`lookalike`, `special-letters`, `new-domain`, `expires`), each with a `message`. `registrationEnds` is the registry's expiry date, or null: some endings, such as `.io` and `.co`, do not publish one.
 
 Every status except `ready` has a `message` to show. `recordName` is always present. The record is a TXT with the value `v=loaf1 addr=G...` or `v=loaf1 addr=C...`.
 
@@ -47,7 +50,7 @@ If DNS cannot be read the answer is HTTP 502 `dns-down`, never `unsigned`.
 { "mode": "hold", "from": "G...", "domain": "shop.com", "token": "XLM", "amount": "1.5", "waitSeconds": 604800 }
 ```
 
-`token` is `XLM` or `USDC`. `waitSeconds` is for `hold` only, 600 to 7689600. `from` is a `G...` account or a `C...` smart wallet. Returns `{ mode, xdr or approval, from, domain, token, amount, to, deadline }`.
+`token` is `XLM` or `USDC`. `waitSeconds` is for `hold` only, from `settleSeconds` + 600 up to 2591400 (just under 30 days). If the domain has warnings the answer is 409 `confirm` with the `warnings`; ask the payer, then send `"confirm": true`. `from` is a `G...` account or a `C...` smart wallet. Returns `{ mode, xdr or approval, from, domain, token, amount, to, deadline }`.
 
 `POST /transactions` with `{ "xdr": "<signed>" }` or `{ "approval": "<signed>" }` returns `{ hash, status, explorer }`, where status is `success` or `unknown`, plus `to` for a payment or `number` for a hold.
 
@@ -63,7 +66,15 @@ A payment looks like this:
 
 `status` is `paid`, `waiting`, `claimed` or `refunded`. `problem` explains why an automatic delivery has not worked yet.
 
-## Claims and refunds
+## Changed addresses
+
+A new address must stay published for `settleSeconds` (see `GET /config`), and be signed again after that, before it can collect waiting money. If it replaced another address, it cannot be paid directly until then either. Putting the previous settled address back works at once. The contract enforces this, not the server.
+
+While a payment waits, `release` says who can collect it and from when: `{ to, readyAt, changed }`.
+
+## Claims, refunds and taking money back
+
+`POST /payments/:from/:number/cancel` returns an `xdr` or `approval` for the sender to sign, then `POST /transactions` sends it. Check it first with `assertCancel`. It works until the money is collected.
 
 Both happen by themselves: the server checks waiting domains (every minute at first, up to every 16 minutes for quiet ones) and refunds after the deadline.
 
