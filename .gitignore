@@ -6,3 +6,5 @@ node_modules/
 test_snapshots/
 NOTES.local.md
 .venv/
+*.db
+*.db-*

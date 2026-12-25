@@ -3,10 +3,17 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "test": "node --test lib/",
+    "start": "node --env-file=.env server/index.mjs",
+    "test": "node --test lib/ server/",
+    "test:contract": "cargo test",
+    "e2e": "node scripts/e2e.mjs",
     "live": "node scripts/live.mjs"
   },
   "dependencies": {
-    "@stellar/stellar-sdk": "^16.0.0"
+    "@stellar/stellar-sdk": "^16.0.0",
+    "buffer": "^6.0.3"
+  },
+  "engines": {
+    "node": ">=24"
   }
 }
