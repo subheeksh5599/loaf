@@ -1,16 +1,18 @@
 {
   "note": "Test contract that trusts a private test root, not the ICANN root. The domains are fake; the transactions are real.",
-  "contract": "CDHQEEO7DWVOWXA5AGSJ5G2UOCHLVPITL5I27UAJXK5FBYIH4IFGO7RU",
-  "ranAt": "2026-12-25T15:03:44.407Z",
+  "contract": "CDQKLEBTUFRC4UMIHVWH2OHQGEJ3SOMESNKCOT52SL6COEDXXLVAP7Z7",
+  "ranAt": "2026-12-25T16:12:37.366Z",
   "transactions": {
-    "hold": "9819a1c92cefd1fe43ff0419247cc4f4e880bd0300a6ba8fdb626f5f56b13a80",
-    "passkeyHold": "5d77f7d3a9f99f890c5a8a04804d1a4df023869293479ba900609adc0bd02249",
-    "claim": "f1ba1ff53d8ebbacc7789cd91fa53aec591c1a236e44923409caa07b5cafd821",
-    "pay": "e80793c23751a53f016b4b954db802acf9eaadca89f7dcaf6a8f9e36498196be",
-    "passkeyPay": "87573184513858b93305c2785fd6f2b96335ce61328c29208885a3567e58c8e0",
-    "payUsdc": "f60b52dd487d7946b4163233b2f8993a853930a982db1c4589d34fccf323a45f",
-    "payEd25519": "e56bc10363b4234dafb9f4d6d007fc2736e3cbea2b9e9eabedb249f26d15a984",
-    "refund": "2fb5c56cde10f6a9cbdb7deb684d14d1dcff4021fe9077f02421dd02c34147d5",
-    "passkeyRefund": "35832bb1f39fc9122fd7f6eae80983ab33eade9a7bcbd39c12036923a8deecc4"
+    "hold": "7f29fcac9bdfc27f1b13be1cbdf81ea5259c65f2d28216e0c1f33b9d7771420b",
+    "passkeyHold": "8d76f1c41ebdf4a97e9fa2ee944b5d7be93b13c77d657f2c3b287cdc07b5712a",
+    "claim": "105a405e70f2f9aa8abf27e7e1a06330290ea60910dd257881745711eef53014",
+    "pay": "75c2781264913534d8355918feb4dccedc4cdc9b4d353e48f11ce8186f77456f",
+    "passkeyPay": "40ecf357bfa593b6e7ac6fa7412500a3590c074d56910fcf4eb8d9036829426e",
+    "payUsdc": "340cc1f30a581fee3d164384c48f8bc4c705adaf8faf1353cd2edb1c931a1239",
+    "payAfterSettling": "83f0d643f6bf5ea0441b96b015638e9b4f21999fbf91be8639fc69e2c95fcf36",
+    "takenBack": "00a80c2d9be3e64a9537c5da72f30b901476357ad694f81e99e395752ad047aa",
+    "payEd25519": "587beaf76837ce3b5d97d1cf044629f2219298e5920139ec7641af7f7ea0a718",
+    "refund": "fc920651dc8d7ca25bb08fae4d9eebc737fe603699c55ed9942c4849cba28fa9",
+    "passkeyRefund": "802b61c8067fff4ab636fe0a41643b7a7aecfcc750175fbc34acbe99992dc211"
   }
 }

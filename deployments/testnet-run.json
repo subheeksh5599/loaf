@@ -1,47 +1,47 @@
 {
-  "contract": "CAPDJ2X5MDUBN7DJR4YQD37WCMIQS6WEYFZOIMIX6TWRIGUCDZGSJJ76",
-  "ranAt": "2026-12-25T12:32:50.748Z",
+  "contract": "CDOGPPO2HKJ7VBP77KI3WEWIV6DGAECFV4YRNQM7TW6CHFAUQZLPHKYH",
+  "ranAt": "2026-12-25T16:15:22.055Z",
   "domains": [
     {
       "domain": "circle.com",
       "verified": 40,
-      "instructions": 97390568,
+      "instructions": 97408617,
       "forgeryRefused": true
     },
     {
       "domain": "lobstr.co",
       "verified": 2,
-      "instructions": 146256095,
+      "instructions": 146274144,
       "forgeryRefused": true
     },
     {
       "domain": "dorahacks.io",
       "verified": 3,
-      "instructions": 140417996,
+      "instructions": 140436045,
       "forgeryRefused": true
     },
     {
       "domain": "cloudflare.com",
       "verified": 30,
-      "instructions": 96807521,
+      "instructions": 96825570,
       "forgeryRefused": true
     },
     {
       "domain": "kraken.com",
       "verified": 39,
-      "instructions": 97169139,
+      "instructions": 97187188,
       "forgeryRefused": true
     },
     {
       "domain": "ens.domains",
       "verified": 5,
-      "instructions": 140569323,
+      "instructions": 140587372,
       "forgeryRefused": true
     },
     {
       "domain": "is-a.dev",
       "verified": 1,
-      "instructions": 140406405,
+      "instructions": 140424454,
       "forgeryRefused": true
     },
     {
@@ -51,14 +51,10 @@
     {
       "domain": "_loaf.dorahacks.io",
       "refused": "no-record"
-    },
-    {
-      "domain": "_loaf.stellar.org",
-      "refused": "unsigned"
     }
   ],
   "payments": {
-    "hold": "15cac898016cc77a6ca6c67ca258d94b94dcdf01015bdcb06c6e0745a8493d6f",
-    "refund": "f49b0b72325992592be8098ebabec4deff08b19d9123e42cfafe02944da0bd28"
+    "hold": "8aaa7efe10fa50638637db2c408b266eb74dc55df7ee9b9447ea5b8e1aa8f980",
+    "takenBack": "2ec0aa87e644e51187cc7e20dc8ac5a1830657aecb15470bbf074503a4906f1d"
   }
 }

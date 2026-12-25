@@ -6,7 +6,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import assert from "node:assert/strict";
 import * as S from "@stellar/stellar-sdk";
-import { approvalPayload, assertApproval, assertPayment, calls, formatAmount, NETWORKS, signApproval } from "../lib/loaf.mjs";
+import { buildProof } from "../lib/dns.mjs";
+import { approvalPayload, assertApproval, assertCancel, assertPayment, calls, explain, formatAmount, NETWORKS, signApproval } from "../lib/loaf.mjs";
 import { createApp } from "../server/app.mjs";
 import { createChain } from "../server/chain.mjs";
 import { createKeeper } from "../server/keeper.mjs";
@@ -15,6 +16,8 @@ import { fakeDns } from "../test/fake-dns.mjs";
 import { passkey } from "../test/passkey.mjs";
 
 const network = { name: "testnet", ...NETWORKS.testnet };
+// Seconds an address must stay published before it can collect. Short here; deployments/testnet.json has the public one.
+const delay = 30;
 const sleep = (s) => new Promise((r) => setTimeout(r, s * 1000));
 const fund = async () => {
   const k = S.Keypair.random();
@@ -26,7 +29,7 @@ const dns = fakeDns(["shop.test", "silent.test"]);
 const [payer, shop, shop2, relayer] = await Promise.all([fund(), fund(), fund(), fund()]);
 const chain = createChain({ rpc: network.rpc, passphrase: network.passphrase, relayer: relayer.secret() });
 const startLedger = await chain.latest();
-const contract = execFileSync("stellar", ["contract", "deploy", "--wasm", "target/wasm32v1-none/release/loaf.wasm", "--source", "loaf-deployer", "--network", "testnet", "--", "--roots", JSON.stringify([dns.root])], { stdio: ["ignore", "pipe", "ignore"] }).toString().trim();
+const contract = execFileSync("stellar", ["contract", "deploy", "--wasm", "target/wasm32v1-none/release/loaf.wasm", "--source", "loaf-deployer", "--network", "testnet", "--", "--roots", JSON.stringify([dns.root]), "--delay", String(delay)], { stdio: ["ignore", "pipe", "ignore"] }).toString().trim();
 console.log("test contract", contract);
 
 const ops = calls(contract);
@@ -35,7 +38,7 @@ let store, keeper, app, url;
 async function boot() {
   store = createStore(db);
   keeper = createKeeper({ chain, store, ops, contract, startLedger, fetcher: dns.fetcher, checkEvery: 10, log: (m) => console.log("  keeper:", m) });
-  app = createApp({ chain, store, keeper, ops, network, contract, fetcher: dns.fetcher });
+  app = createApp({ chain, store, keeper, ops, network, contract, fetcher: dns.fetcher, delay });
   await new Promise((r) => app.listen(0, "127.0.0.1", r));
   url = `http://127.0.0.1:${app.address().port}`;
   keeper.start();
@@ -59,7 +62,7 @@ async function order(mode, domain, amount, extra) {
   const token = extra?.token ?? "XLM";
   const prepared = await post("/payments", { mode, from: payer.publicKey(), domain, token, amount, ...extra });
   if (prepared.error) return prepared;
-  const tx = assertPayment(prepared.xdr, { passphrase: network.passphrase, contract, mode, from: payer.publicKey(), domain, token: network.tokens[token], amount });
+  const tx = assertPayment(prepared.xdr, { passphrase: network.passphrase, contract, mode, from: payer.publicKey(), domain, token: network.tokens[token], amount, to: prepared.to });
   tx.sign(payer);
   return { signed: tx.toXDR(), sent: await post("/transactions", { xdr: tx.toXDR() }) };
 }
@@ -78,8 +81,8 @@ const again = await post("/transactions", { xdr: held.signed });
 assert.equal(again.hash, held.sent.hash, "sending twice must not charge twice");
 console.log("held 3 XLM for shop.test", held.sent.hash);
 
-// A second one that nobody will claim. The API minimum is 10 minutes, so this uses the contract's 5 minute minimum.
-const deadline = Math.floor(Date.now() / 1000) + 320;
+// A second one that nobody will claim. The API asks for longer waits, so this uses the contract's own minimum.
+const deadline = Math.floor(Date.now() / 1000) + delay + 310;
 const short = S.TransactionBuilder.fromXDR(await chain.prepare(payer.publicKey(), ops.hold(payer.publicKey(), "silent.test", network.tokens.XLM, 20_000_000n, BigInt(deadline))), network.passphrase);
 short.sign(payer);
 const silent = await chain.submit(short);
@@ -94,7 +97,7 @@ const wallet = execFileSync("stellar", ["contract", "deploy", "--wasm", "target/
   assert.equal((await chain.submit(tx)).status, "success");
 }
 assert.equal(await balance("XLM", wallet), 100_000_000n);
-const walletDeadline = Math.floor(Date.now() / 1000) + 320;
+const walletDeadline = Math.floor(Date.now() / 1000) + delay + 310;
 const rawHold = await chain.approval(wallet, ops.hold(wallet, "silent.test", network.tokens.XLM, 30_000_000n, BigInt(walletDeadline)));
 assertApproval(rawHold, { contract, mode: "hold", from: wallet, domain: "silent.test", token: network.tokens.XLM, amount: "3" });
 const walletHold = await post("/transactions", { approval: signApproval(rawHold, phone.answer(approvalPayload(rawHold, network.passphrase))) });
@@ -157,15 +160,42 @@ console.log("paid shop.test 1.25 XLM directly", paid.sent.hash);
   console.log("paid shop.test 2.5 USDC", usd.sent.hash);
 }
 
-// 4. The shop moves to a new address, then an attacker replays the old, still signed record.
-dns.set("shop.test", [`v=loaf1 addr=${shop2.publicKey()}`]);
-await sleep(21);
-const moved = await order("pay", "shop.test", "1");
-assert.equal(moved.sent.to, shop2.publicKey());
-dns.set("shop.test", [`v=loaf1 addr=${shop.publicKey()}`], oldSigned);
-await sleep(21);
-assert.equal((await order("pay", "shop.test", "1")).error.code, "stale-record");
-console.log("new address paid; replayed old record refused");
+// 4. The shop's address changes: a move, or a theft. Paying stops until the new address has stayed published.
+{
+  before = await xlm(shop2);
+  dns.set("shop.test", [`v=loaf1 addr=${shop2.publicKey()}`]);
+  await sleep(21);
+  const refused = await order("pay", "shop.test", "1");
+  assert.deepEqual([refused.error.code, refused.domain.previousAddress], ["changed", shop.publicKey()]);
+  // Skipping the server does not help: the contract refuses too.
+  const { links } = await buildProof("_loaf.shop.test", { fetcher: dns.fetcher });
+  const direct = await chain.prepare(payer.publicKey(), ops.pay(payer.publicKey(), "shop.test", network.tokens.XLM, 10_000_000n, shop2.publicKey(), links)).catch((e) => explain(e, contract));
+  assert.equal(direct.code, "changed");
+  assert.equal(await xlm(shop2), before);
+  console.log("changed address refused by the server and by the contract");
+  await until("the new address to settle", async () => (await get("/domains/shop.test")).status === "ready", 120);
+  const moved = await order("pay", "shop.test", "1");
+  assert.equal(moved.sent.to, shop2.publicKey());
+  proof.payAfterSettling = moved.sent.hash;
+  dns.set("shop.test", [`v=loaf1 addr=${shop.publicKey()}`], oldSigned);
+  await sleep(21);
+  assert.equal((await order("pay", "shop.test", "1")).error.code, "stale-record");
+  console.log("paid once settled; replayed old record refused", moved.sent.hash);
+}
+
+// 4b. The sender changes their mind.
+{
+  const h = await order("hold", "silent.test", "4", { waitSeconds: 3600 });
+  const n = h.sent.number;
+  await until("the hold", async () => (await get(`/payments/${payer.publicKey()}/${n}`)).status === "waiting", 40);
+  const c = await post(`/payments/${payer.publicKey()}/${n}/cancel`, {});
+  const tx = assertCancel(c.xdr, { passphrase: network.passphrase, contract, from: payer.publicKey(), number: n });
+  tx.sign(payer);
+  const r = await post("/transactions", { xdr: tx.toXDR() });
+  assert.equal(r.status, "success", JSON.stringify(r));
+  proof.takenBack = r.hash;
+  console.log("sender took 4 XLM back", r.hash);
+}
 
 // 5. Ed25519 domain, with a restart in the middle.
 keeper.stop(); await new Promise((r) => { app.close(r); app.closeAllConnections(); }); await sleep(6); store.close();
@@ -189,8 +219,8 @@ console.log("passkey wallet refunded automatically", back.settledTx);
 // Resending the very first payment, long after it settled, must still say it worked.
 assert.deepEqual([(await post("/transactions", { xdr: held.signed })).status, (await get(`/accounts/${wallet}/payments`)).payments.length], ["success", 2]);
 
-const list = await until("the index", async () => { const l = (await get(`/accounts/${payer.publicKey()}/payments`)).payments; return l.length === 6 && l; }, 40);
-assert.deepEqual(list.map((p) => p.status).sort(), ["claimed", "paid", "paid", "paid", "paid", "refunded"]);
+const list = await until("the index", async () => { const l = (await get(`/accounts/${payer.publicKey()}/payments`)).payments; return l.length === 7 && l; }, 40);
+assert.deepEqual(list.map((p) => p.status).sort(), ["claimed", "paid", "paid", "paid", "paid", "refunded", "refunded"]);
 assert.equal(await chain.read(new S.Contract(network.tokens.XLM).call("balance", new S.Address(contract).toScVal())), 0n);
 const health = await get("/health");
 assert.ok(health.ok);

@@ -9,6 +9,7 @@ import { createKeeper } from "../server/keeper.mjs";
 import { createStore } from "../server/store.mjs";
 import { fakeDns } from "./fake-dns.mjs";
 
+const delay = 40;
 const network = { name: "testnet", ...NETWORKS.testnet };
 const dns = fakeDns(["shop.test", "bakery.test"]);
 const [shop, relayer] = [S.Keypair.random(), S.Keypair.random()];
@@ -17,18 +18,19 @@ dns.set("shop.test", [`v=loaf1 addr=${shop.publicKey()}`]);
 
 const chain = createChain({ rpc: network.rpc, passphrase: network.passphrase, relayer: relayer.secret() });
 const startLedger = await chain.latest();
-const contract = execFileSync("stellar", ["contract", "deploy", "--wasm", "target/wasm32v1-none/release/loaf.wasm", "--source", "loaf-deployer", "--network", "testnet", "--", "--roots", JSON.stringify([dns.root])], { stdio: ["ignore", "pipe", "ignore"] }).toString().trim();
+const contract = execFileSync("stellar", ["contract", "deploy", "--wasm", "target/wasm32v1-none/release/loaf.wasm", "--source", "loaf-deployer", "--network", "testnet", "--", "--roots", JSON.stringify([dns.root]), "--delay", String(delay)], { stdio: ["ignore", "pipe", "ignore"] }).toString().trim();
 const ops = calls(contract);
 const store = createStore(":memory:");
 const keeper = createKeeper({ chain, store, ops, contract, startLedger, fetcher: dns.fetcher, checkEvery: Number(process.env.CHECK_EVERY ?? 10) });
-const app = createApp({ chain, store, keeper, ops, network, contract, fetcher: dns.fetcher, limits: { lookup: 1000, relay: 1000 } });
+const app = createApp({ chain, store, keeper, ops, network, contract, fetcher: dns.fetcher, delay, limits: { lookup: 1000, relay: 1000 } });
 keeper.start();
-// "POST /_join" stands in for bakery.test's owner adding the record.
+// "POST /_join" stands in for bakery.test's owner adding the record, "POST /_move" for shop.test being taken over.
 const [api] = app.listeners("request");
 app.removeAllListeners("request");
 app.on("request", (req, res) => {
-  if (req.url !== "/_join") return api(req, res);
-  dns.set("bakery.test", [`v=loaf1 addr=${shop.publicKey()}`]);
+  if (!["/_join", "/_move"].includes(req.url)) return api(req, res);
+  if (req.url === "/_move") dns.set("shop.test", [`v=loaf1 addr=${relayer.publicKey()}`]);
+  else dns.set("bakery.test", [`v=loaf1 addr=${shop.publicKey()}`]);
   res.end("{}");
 });
 app.listen(8787, "127.0.0.1", () => console.log(`contract ${contract}\nshop ${shop.publicKey()}`));

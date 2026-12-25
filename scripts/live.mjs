@@ -49,13 +49,12 @@ for (const d of process.argv.slice(2)) {
   }
   console.log(JSON.stringify(out.domains.at(-1)));
 }
-const soon = BigInt(Math.floor(Date.now() / 1000) + 330);
+const soon = BigInt(Math.floor(Date.now() / 1000) + 1800);
 const held = await send(op("hold", addr(key.publicKey()), bytes(toWire("dorahacks.io")), addr(XLM), S.nativeToScVal(50_000_000n, { type: "i128" }), S.nativeToScVal(soon, { type: "u64" })));
 out.payments.hold = held.hash;
 console.log("held 5 XLM, number", held.value, held.hash);
 const refund = op("refund", addr(key.publicKey()), S.nativeToScVal(held.value, { type: "u32" }));
 try { await read(refund); console.log("EARLY REFUND WORKED: BUG"); } catch (e) { console.log("early refund refused:", e.message.slice(0, 60)); }
-while (Date.now() / 1000 < Number(soon) + 12) await new Promise((r) => setTimeout(r, 5000));
-out.payments.refund = (await send(refund)).hash;
-console.log("refunded", out.payments.refund);
+out.payments.takenBack = (await send(op("cancel", addr(key.publicKey()), S.nativeToScVal(held.value, { type: "u32" })))).hash;
+console.log("taken back", out.payments.takenBack);
 writeFileSync("deployments/testnet-run.json", JSON.stringify(out, null, 2) + "\n");
