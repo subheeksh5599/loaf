@@ -222,7 +222,7 @@ impl T {
         for r in roots {
             list.push_back(BytesN::from_array(&env, &r.clone().try_into().unwrap()));
         }
-        let id = env.register(Loaf, (list,));
+        let id = env.register(Loaf, (list, HOUR));
         let token = env.register_stellar_asset_contract_v2(Address::generate(&env)).address();
         // Contract addresses stand in for people, so no trustlines are needed.
         let payer = Address::generate(&env);
@@ -237,8 +237,20 @@ impl T {
         TokenClient::new(&self.env, &self.token).balance(a)
     }
     fn pay(&self, links: &Vec<Link>) -> Result<Address, Option<Error>> {
-        match self.c().try_pay(&self.payer, &self.domain, &self.token, &100, links) {
-            Ok(Ok(a)) => Ok(a),
+        self.pay_to(&Address::from_str(&self.env, C), links)
+    }
+    fn at(&self, time: u64) {
+        self.env.ledger().set_timestamp(time);
+    }
+    fn hold(&self, deadline: u64) -> u32 {
+        self.c().hold(&self.payer, &self.domain, &self.token, &100, &deadline)
+    }
+    fn announce(&self, dns: &Dns) -> Record {
+        self.c().announce(&self.domain, &dns.links(&self.env))
+    }
+    fn pay_to(&self, to: &Address, links: &Vec<Link>) -> Result<Address, Option<Error>> {
+        match self.c().try_pay(&self.payer, &self.domain, &self.token, &100, to, links) {
+            Ok(Ok(())) => Ok(to.clone()),
             other => Err(refusal(other)),
         }
     }
@@ -263,7 +275,8 @@ fn pays_the_proven_address_with_every_algorithm() {
         let to = t.pay(&dns.links(&t.env)).unwrap();
         assert_eq!(to, Address::from_str(&t.env, C));
         assert_eq!((t.balance(&to), t.balance(&t.payer)), (100, 900));
-        assert_eq!(t.c().resolve(&t.domain).unwrap().address, to);
+        assert_eq!(t.c().record(&t.domain).unwrap().address, to);
+        assert_eq!(t.c().resolve(&t.domain), None, "not settled yet");
     }
 }
 
@@ -307,23 +320,34 @@ fn either_root_key_is_accepted_and_others_are_not() {
 }
 
 #[test]
-fn payer_must_sign_the_domain_token_and_amount() {
+fn payer_must_sign_the_domain_token_amount_and_address() {
     use soroban_sdk::testutils::{MockAuth, MockAuthInvoke};
     let mut dns = Dns::new([8, 13, 13]);
     to_contract(&mut dns);
     let t = T::new(&dns);
     let links = dns.links(&t.env);
     let to = Address::from_str(&t.env, C);
-    let attempt = |signed: i128, sent: i128| {
+    let stranger = Address::generate(&t.env);
+    let attempt = |signed: i128, sent: i128, approved: &Address| {
         let transfer = MockAuthInvoke { contract: &t.token, fn_name: "transfer", args: (&t.payer, &to, signed).into_val(&t.env), sub_invokes: &[] };
         t.env.mock_auths(&[MockAuth {
             address: &t.payer,
-            invoke: &MockAuthInvoke { contract: &t.id, fn_name: "pay", args: (&t.domain, &t.token, signed).into_val(&t.env), sub_invokes: &[transfer] },
+            invoke: &MockAuthInvoke { contract: &t.id, fn_name: "pay", args: (&t.domain, &t.token, signed, approved).into_val(&t.env), sub_invokes: &[transfer] },
         }]);
-        t.c().try_pay(&t.payer, &t.domain, &t.token, &sent, &links).is_ok()
+        t.c().try_pay(&t.payer, &t.domain, &t.token, &sent, &to, &links).is_ok()
     };
-    assert!(!attempt(100, 101));
-    assert!(attempt(100, 100));
+    assert!(!attempt(100, 101, &to));
+    assert!(!attempt(100, 100, &stranger));
+    assert!(attempt(100, 100, &to));
+}
+
+#[test]
+fn an_address_the_payer_did_not_see_is_never_paid() {
+    let mut dns = Dns::new([8, 13, 13]);
+    to_contract(&mut dns);
+    let t = T::new(&dns);
+    let shown = Address::generate(&t.env);
+    assert_eq!(t.pay_to(&shown, &dns.links(&t.env)), Err(Some(Error::WrongAddress)));
 }
 
 // ---------- forged and broken proofs ----------
@@ -455,26 +479,111 @@ fn unusable_records_are_refused() {
     }
 }
 
+/// The same domain publishing `address`, signed at `from`.
+fn publishing(address: &Address, from: u64) -> Dns {
+    let mut dns = Dns::new([8, 13, 13]);
+    dns.window = Window { from, to: from + 48 * HOUR };
+    dns.txt = std::vec![std::format!("v=loaf1 addr={}", to_std(address))];
+    dns
+}
+
 #[test]
 fn an_older_record_cannot_replace_a_newer_one() {
-    let mut old = Dns::new([8, 13, 13]);
-    to_contract(&mut old);
-    let mut new = Dns::new([8, 13, 13]);
-    new.window.from = NOW - 60;
-    let t = T::new(&old);
-    let fresh = Address::generate(&t.env);
-    new.txt = std::vec![std::format!("v=loaf1 addr={}", to_std(&fresh))];
-
-    assert!(t.pay(&old.links(&t.env)).is_ok());
-    assert_eq!(t.pay(&new.links(&t.env)), Ok(fresh.clone()));
+    let t = T::new(&Dns::new([8, 13, 13]));
+    let (a, b) = (Address::from_str(&t.env, C), Address::from_str(&t.env, G));
+    let old = publishing(&a, NOW - HOUR);
+    t.announce(&old);
+    t.announce(&publishing(&b, NOW - 60));
     // The old signature is still inside its dates, but it is refused.
-    assert_eq!(t.pay(&old.links(&t.env)), Err(Some(Error::StaleRecord)));
+    let replay = |d: &Dns| refusal(t.c().try_announce(&t.domain, &d.links(&t.env)));
+    assert_eq!(replay(&old), Some(Error::StaleRecord));
     // Same signing second, different address: refuse rather than guess.
-    let mut twin = Dns::new([8, 13, 13]);
-    twin.window.from = NOW - 60;
-    to_contract(&mut twin);
-    assert_eq!(t.pay(&twin.links(&t.env)), Err(Some(Error::StaleRecord)));
-    assert_eq!(t.balance(&fresh), 100);
+    assert_eq!(replay(&publishing(&a, NOW - 60)), Some(Error::StaleRecord));
+    assert_eq!(t.pay(&old.links(&t.env)), Err(Some(Error::StaleRecord)));
+}
+
+// ---------- a domain that changes hands ----------
+
+#[test]
+fn a_changed_address_cannot_be_paid_until_it_settles() {
+    let t = T::new(&Dns::new([8, 13, 13]));
+    let (owner, thief) = (Address::from_str(&t.env, C), Address::generate(&t.env));
+    t.at(NOW);
+    assert!(t.pay_to(&owner, &publishing(&owner, NOW).links(&t.env)).is_ok());
+
+    let stolen = publishing(&thief, NOW + 60);
+    t.at(NOW + 60);
+    // Refused even when nobody announced the change, and again while it settles.
+    assert_eq!(t.pay_to(&thief, &stolen.links(&t.env)), Err(Some(Error::AddressChanged)));
+    let r = t.announce(&stolen);
+    assert_eq!((r.changed, r.settled, r.ready_at), (true, false, NOW + 60 + HOUR));
+    t.at(NOW + 59 + HOUR);
+    assert_eq!(t.pay_to(&thief, &publishing(&thief, NOW + 59 + HOUR).links(&t.env)), Err(Some(Error::AddressChanged)));
+    // Time alone is not enough: the first signature proves nothing about today.
+    t.at(NOW + 61 + HOUR);
+    assert_eq!(t.pay_to(&thief, &stolen.links(&t.env)), Err(Some(Error::AddressChanged)));
+    assert_eq!(t.balance(&thief), 0);
+    // An honest move goes through once it has stayed published.
+    assert!(t.pay_to(&thief, &publishing(&thief, NOW + 60 + HOUR).links(&t.env)).is_ok());
+}
+
+#[test]
+fn an_owner_who_recovers_the_domain_is_paid_at_once() {
+    let t = T::new(&Dns::new([8, 13, 13]));
+    let (owner, thief) = (Address::from_str(&t.env, C), Address::generate(&t.env));
+    t.at(NOW);
+    t.announce(&publishing(&owner, NOW));
+    t.at(NOW + HOUR);
+    assert!(t.announce(&publishing(&owner, NOW + HOUR)).settled);
+    assert_eq!(t.c().resolve(&t.domain), Some(owner.clone()));
+
+    t.at(NOW + HOUR + 60);
+    let r = t.announce(&publishing(&thief, NOW + HOUR + 60));
+    assert_eq!((r.trusted, t.c().resolve(&t.domain)), (Some(owner.clone()), None));
+    // A second change does not launder the first.
+    let other = Address::generate(&t.env);
+    t.at(NOW + HOUR + 90);
+    assert_eq!(t.announce(&publishing(&other, NOW + HOUR + 90)).trusted, Some(owner.clone()));
+
+    t.at(NOW + HOUR + 120);
+    assert!(t.pay_to(&owner, &publishing(&owner, NOW + HOUR + 120).links(&t.env)).is_ok());
+    // The thief's signature is now older than the owner's, so it is dead.
+    t.at(NOW + 3 * HOUR);
+    let stolen = publishing(&thief, NOW + HOUR + 60);
+    assert_eq!(refusal(t.c().try_announce(&t.domain, &stolen.links(&t.env))), Some(Error::StaleRecord));
+}
+
+#[test]
+fn waiting_money_is_not_collected_by_an_address_that_just_appeared() {
+    let t = T::new(&Dns::new([8, 13, 13]));
+    let thief = Address::generate(&t.env);
+    let first = publishing(&thief, NOW);
+    let n = t.hold(NOW + DAY);
+    let claim = |d: &Dns| refusal(t.c().try_claim(&t.payer, &n, &d.links(&t.env)));
+    assert_eq!(claim(&first), Some(Error::NotSettled));
+    t.announce(&first);
+    t.at(NOW + HOUR - 1);
+    assert_eq!(claim(&publishing(&thief, NOW + HOUR - 1)), Some(Error::NotSettled));
+    t.at(NOW + 2 * HOUR);
+    // Control was lost after one signature: replaying it for the rest of its life gets nothing.
+    assert_eq!(claim(&first), Some(Error::NotSettled));
+    assert_eq!(t.balance(&t.id), 100);
+    t.c().claim(&t.payer, &n, &publishing(&thief, NOW + HOUR).links(&t.env));
+    assert_eq!(t.balance(&thief), 100);
+}
+
+#[test]
+fn the_sender_can_take_waiting_money_back() {
+    let dns = Dns::new([8, 13, 13]);
+    let t = T::new(&dns);
+    let n = t.hold(NOW + DAY);
+    t.c().cancel(&t.payer, &n);
+    assert_eq!((t.balance(&t.payer), t.balance(&t.id)), (1_000, 0));
+    assert_eq!(refusal(t.c().try_cancel(&t.payer, &n)), Some(Error::NotFound));
+    let n = t.hold(NOW + DAY);
+    t.env.set_auths(&[]);
+    assert!(t.c().try_cancel(&t.payer, &n).is_err(), "only the sender may cancel");
+    assert_eq!(t.balance(&t.id), 100);
 }
 
 fn to_std(a: &Address) -> S {
@@ -493,6 +602,9 @@ fn held_money_is_claimed_once_by_the_domain() {
     let t = T::new(&dns);
     let n = t.c().hold(&t.payer, &t.domain, &t.token, &100, &(NOW + DAY));
     assert_eq!((n, t.balance(&t.payer), t.balance(&t.id)), (1, 900, 100));
+    t.announce(&dns);
+    t.at(NOW + HOUR);
+    dns.window.from = NOW;
     let links = dns.links(&t.env);
     let to = t.c().claim(&t.payer, &n, &links);
     assert_eq!((t.balance(&to), t.balance(&t.id)), (100, 0));
@@ -535,9 +647,9 @@ fn bad_amounts_and_deadlines_are_refused() {
     assert_eq!(refusal(hold(0, NOW + DAY)), Some(Error::BadAmount));
     assert_eq!(refusal(hold(-5, NOW + DAY)), Some(Error::BadAmount));
     assert_eq!(refusal(hold(5, NOW - 1)), Some(Error::BadDeadline));
-    assert_eq!(refusal(hold(5, NOW + MIN_WAIT - 1)), Some(Error::BadDeadline));
+    assert_eq!(refusal(hold(5, NOW + HOUR + MIN_EXTRA - 1)), Some(Error::BadDeadline));
     assert_eq!(refusal(hold(5, NOW + MAX_WAIT + 1)), Some(Error::BadDeadline));
-    assert_eq!(refusal(t.c().try_pay(&t.payer, &t.domain, &t.token, &0, &vec![&t.env])), Some(Error::BadAmount));
+    assert_eq!(refusal(t.c().try_pay(&t.payer, &t.domain, &t.token, &0, &t.payer, &vec![&t.env])), Some(Error::BadAmount));
 }
 
 // ---------- real domains ----------
