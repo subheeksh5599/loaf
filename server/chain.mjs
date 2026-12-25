@@ -84,7 +84,8 @@ return { hash, status: "failed", error: failure("failed", r.diagnosticEventsXdr)
 
   return {
     server, read, prepare, submit, relay, relayer: key.publicKey(),
-    latest: async () => (await call(server.getLatestLedger(), "Stellar status")).sequence,
+    // Not getLatestLedger: it decodes every transaction in the ledger, and one deeply nested stranger's transaction makes it throw.
+    latest: async () => (await call(server.getHealth(), "Stellar status")).latestLedger,
     events: (q) => call(server.getEvents(q), "Stellar events"),
   };
 }
