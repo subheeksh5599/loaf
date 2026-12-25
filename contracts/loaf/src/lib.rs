@@ -17,9 +17,9 @@ const DAY: u64 = 86_400;
 const MIN_WAIT: u64 = 300;
 const MAX_WAIT: u64 = 90 * DAY;
 const LEDGERS_PER_DAY: u32 = 17_280;
-/// Label holding the payment record: `_signpost.<domain>`.
-const LABEL: &[u8; 10] = b"\x09_signpost";
-const TAG: &[u8; 11] = b"v=signpost1";
+/// Label holding the payment record: `_loaf.<domain>`.
+const LABEL: &[u8; 6] = b"\x05_loaf";
+const TAG: &[u8; 7] = b"v=loaf1";
 const ADDR: &[u8; 6] = b" addr=";
 
 #[contracterror]
@@ -129,7 +129,7 @@ pub struct Refunded {
 }
 
 #[contract]
-pub struct Signpost;
+pub struct Loaf;
 
 fn roots(env: &Env) -> Vec<BytesN<32>> {
     env.storage().instance().get(&Key::Roots).unwrap()
@@ -150,7 +150,7 @@ fn txt(env: &Env, rdata: &Bytes) -> Bytes {
     out
 }
 
-/// Exactly `v=signpost1 addr=<G... or C...>`, and exactly one such record.
+/// Exactly `v=loaf1 addr=<G... or C...>`, and exactly one such record.
 fn address_in(env: &Env, records: &Vec<Bytes>) -> Address {
     let tag = Bytes::from_array(env, TAG);
     let mut found: Option<Bytes> = None;
@@ -203,7 +203,7 @@ fn bump(env: &Env) {
 }
 
 #[contractimpl]
-impl Signpost {
+impl Loaf {
     /// `roots`: SHA-256 DS digests of the ICANN root keys. Fixed for good: there is no admin.
     pub fn __constructor(env: Env, roots: Vec<BytesN<32>>) {
         if roots.is_empty() {

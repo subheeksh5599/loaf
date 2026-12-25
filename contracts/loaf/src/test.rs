@@ -151,9 +151,9 @@ impl Dns {
         Dns {
             zones: [z(0, ""), z(1, "com"), z(2, "shop.com")],
             window: Window { from: NOW - HOUR, to: NOW + 48 * HOUR },
-            owner: "_signpost.shop.com".into(),
+            owner: "_loaf.shop.com".into(),
             sig_labels: None,
-            txt: std::vec![std::format!("v=signpost1 addr={G}")],
+            txt: std::vec![std::format!("v=loaf1 addr={G}")],
             ksk_flags: 257,
         }
     }
@@ -222,7 +222,7 @@ impl T {
         for r in roots {
             list.push_back(BytesN::from_array(&env, &r.clone().try_into().unwrap()));
         }
-        let id = env.register(Signpost, (list,));
+        let id = env.register(Loaf, (list,));
         let token = env.register_stellar_asset_contract_v2(Address::generate(&env)).address();
         // Contract addresses stand in for people, so no trustlines are needed.
         let payer = Address::generate(&env);
@@ -230,8 +230,8 @@ impl T {
         let domain = Bytes::from_slice(&env, &wire("shop.com"));
         T { env, id, token, payer, domain }
     }
-    fn c(&self) -> SignpostClient<'_> {
-        SignpostClient::new(&self.env, &self.id)
+    fn c(&self) -> LoafClient<'_> {
+        LoafClient::new(&self.env, &self.id)
     }
     fn balance(&self, a: &Address) -> i128 {
         TokenClient::new(&self.env, &self.token).balance(a)
@@ -249,7 +249,7 @@ impl T {
 }
 
 fn to_contract(dns: &mut Dns) {
-    dns.txt = std::vec![std::format!("v=signpost1 addr={C}")];
+    dns.txt = std::vec![std::format!("v=loaf1 addr={C}")];
 }
 
 // ---------- paying ----------
@@ -407,7 +407,7 @@ fn signature_times_are_enforced_at_both_edges() {
 fn a_zone_cannot_speak_for_names_outside_it() {
     let mut dns = Dns::new([8, 13, 13]);
     // shop.com signs a record for a victim, including a lookalike suffix.
-    for owner in ["_signpost.bank.com", "_signpost.notshop.com", "com"] {
+    for owner in ["_loaf.bank.com", "_loaf.notshop.com", "com"] {
         dns.owner = owner.into();
         let t = T::new(&dns);
         t.refused(&dns.links(&t.env), Some(Error::WrongZone));
@@ -437,15 +437,15 @@ fn wildcard_answers_and_revoked_keys_are_refused() {
 
 #[test]
 fn unusable_records_are_refused() {
-    let ok = std::format!("v=signpost1 addr={C}");
+    let ok = std::format!("v=loaf1 addr={C}");
     let cases: [(V<S>, Option<Error>); 7] = [
         (std::vec!["v=spf1 -all".into()], Some(Error::NoPaymentRecord)),
-        (std::vec![ok.clone(), std::format!("v=signpost1 addr={G}")], Some(Error::AmbiguousRecord)),
-        (std::vec!["v=signpost1".into()], Some(Error::BadAddress)),
+        (std::vec![ok.clone(), std::format!("v=loaf1 addr={G}")], Some(Error::AmbiguousRecord)),
+        (std::vec!["v=loaf1".into()], Some(Error::BadAddress)),
         (std::vec![std::format!("{ok} ")], Some(Error::BadAddress)),
-        (std::vec![std::format!("v=signpost1 addr=S{}", &G[1..])], Some(Error::BadAddress)),
-        (std::vec![std::format!("v=signpost12addr={C}")], Some(Error::BadAddress)),
-        (std::vec![std::format!("v=signpost1 addr={}A", &C[..55])], None), // checksum
+        (std::vec![std::format!("v=loaf1 addr=S{}", &G[1..])], Some(Error::BadAddress)),
+        (std::vec![std::format!("v=loaf12addr={C}")], Some(Error::BadAddress)),
+        (std::vec![std::format!("v=loaf1 addr={}A", &C[..55])], None), // checksum
     ];
     for (txt, want) in cases {
         let mut dns = Dns::new([8, 13, 13]);
@@ -463,7 +463,7 @@ fn an_older_record_cannot_replace_a_newer_one() {
     new.window.from = NOW - 60;
     let t = T::new(&old);
     let fresh = Address::generate(&t.env);
-    new.txt = std::vec![std::format!("v=signpost1 addr={}", to_std(&fresh))];
+    new.txt = std::vec![std::format!("v=loaf1 addr={}", to_std(&fresh))];
 
     assert!(t.pay(&old.links(&t.env)).is_ok());
     assert_eq!(t.pay(&new.links(&t.env)), Ok(fresh.clone()));

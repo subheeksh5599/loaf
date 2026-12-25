@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["contracts/signpost"]
+members = ["contracts/loaf"]
 
 [profile.release]
 opt-level = 3

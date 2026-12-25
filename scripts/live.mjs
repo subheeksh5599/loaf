@@ -8,7 +8,7 @@ const RPC = "https://soroban-testnet.stellar.org";
 const XLM = "CDLZFC3SYJYDZT7K67VZ75HPJVIEUVNIXF47ZG2FB2RMQQVU2HHGCYSC";
 const rpc = new S.rpc.Server(RPC);
 const { contract } = JSON.parse(readFileSync("deployments/testnet.json"));
-const key = S.Keypair.fromSecret(execFileSync("stellar", ["keys", "secret", "signpost-deployer"]).toString().trim());
+const key = S.Keypair.fromSecret(execFileSync("stellar", ["keys", "secret", "loaf-deployer"]).toString().trim());
 const bytes = (u) => S.xdr.ScVal.scvBytes(Buffer.from(u));
 const addr = (a) => new S.Address(a).toScVal();
 const linksVal = (links) => S.xdr.ScVal.scvVec(links.map((l) => S.xdr.ScVal.scvMap(

@@ -1,47 +1,47 @@
 {
-  "contract": "CAXLP33ADFYFLQTQOLZNXCOBWMRNVVRB3PF2RPIXRM2B3EXKHGUHCMGR",
-  "ranAt": "2026-12-25T12:22:03.434Z",
+  "contract": "CAPDJ2X5MDUBN7DJR4YQD37WCMIQS6WEYFZOIMIX6TWRIGUCDZGSJJ76",
+  "ranAt": "2026-12-25T12:32:50.748Z",
   "domains": [
     {
       "domain": "circle.com",
       "verified": 40,
-      "instructions": 97390571,
+      "instructions": 97390568,
       "forgeryRefused": true
     },
     {
       "domain": "lobstr.co",
       "verified": 2,
-      "instructions": 146256098,
+      "instructions": 146256095,
       "forgeryRefused": true
     },
     {
       "domain": "dorahacks.io",
       "verified": 3,
-      "instructions": 140417999,
+      "instructions": 140417996,
       "forgeryRefused": true
     },
     {
       "domain": "cloudflare.com",
       "verified": 30,
-      "instructions": 96807524,
+      "instructions": 96807521,
       "forgeryRefused": true
     },
     {
       "domain": "kraken.com",
       "verified": 39,
-      "instructions": 97169142,
+      "instructions": 97169139,
       "forgeryRefused": true
     },
     {
       "domain": "ens.domains",
       "verified": 5,
-      "instructions": 140569326,
+      "instructions": 140569323,
       "forgeryRefused": true
     },
     {
       "domain": "is-a.dev",
       "verified": 1,
-      "instructions": 140406408,
+      "instructions": 140406405,
       "forgeryRefused": true
     },
     {
@@ -49,24 +49,16 @@
       "refused": "unsigned"
     },
     {
-      "domain": "moneygram.com",
-      "refused": "unsigned"
-    },
-    {
-      "domain": "_signpost.dorahacks.io",
+      "domain": "_loaf.dorahacks.io",
       "refused": "no-record"
     },
     {
-      "domain": "_signpost.stellar.org",
-      "refused": "unsigned"
-    },
-    {
-      "domain": "_signpost.bitso.com",
+      "domain": "_loaf.stellar.org",
       "refused": "unsigned"
     }
   ],
   "payments": {
-    "hold": "250b82a8169b08a233f4c60ef5ff4c5585dde224ab9c329bff75210c6ffcbe40",
-    "refund": "b6a926419e1529153290b28a9f0644d50058be56140975c7eddb9cbb76185844"
+    "hold": "15cac898016cc77a6ca6c67ca258d94b94dcdf01015bdcb06c6e0745a8493d6f",
+    "refund": "f49b0b72325992592be8098ebabec4deff08b19d9123e42cfafe02944da0bd28"
   }
 }
