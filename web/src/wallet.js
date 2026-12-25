@@ -33,18 +33,21 @@ export async function connectWallet() {
   set({ address, kind: "wallet", id: k.selectedModule.productId });
 }
 
+const funded = (address) => fetch(`https://horizon-testnet.stellar.org/accounts/${address}`).then((r) => r.ok, () => false);
+
 /** A throwaway testnet account with free test money. The key stays in this browser. */
 export async function useTestAccount() {
   const { Keypair } = await import("@stellar/stellar-sdk");
   let secret = localStorage.getItem(SECRET);
-  if (!secret) {
-    const k = Keypair.random();
-    const r = await fetch(`https://friendbot.stellar.org/?addr=${k.publicKey()}`);
-    if (!r.ok) throw new Error("Stellar's free test money is not available right now. Try again in a minute.");
-    secret = k.secret();
-    localStorage.setItem(SECRET, secret);
+  if (!secret) localStorage.setItem(SECRET, (secret = Keypair.random().secret()));
+  const address = Keypair.fromSecret(secret).publicKey();
+  // The faucet is slow and sometimes times out after it has already paid, so look before asking again.
+  let ok = await funded(address);
+  for (let i = 0; i < 3 && !ok; i++) {
+    ok = await fetch(`https://friendbot.stellar.org/?addr=${address}`).then((r) => r.ok, () => false) || await funded(address);
   }
-  set({ address: Keypair.fromSecret(secret).publicKey(), kind: "test" });
+  if (!ok) throw new Error("Stellar's free test money is not available right now. Try again in a minute.");
+  set({ address, kind: "test" });
 }
 
 export function disconnect() {
