@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["contracts/loaf"]
+members = ["contracts/loaf", "contracts/test-wallet"]
 
 [profile.release]
 opt-level = 3
