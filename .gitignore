@@ -8,3 +8,5 @@ NOTES.local.md
 .venv/
 *.db
 *.db-*
+dist/
+.vercel

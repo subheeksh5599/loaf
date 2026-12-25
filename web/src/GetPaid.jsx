@@ -1,0 +1,88 @@
+import { useEffect, useState } from "react";
+import { api, isAddress, short } from "./api.js";
+import { Loaf } from "./Loaf.jsx";
+import { Payments, usePayments } from "./Payments.jsx";
+import { useDomain } from "./useDomain.js";
+import { useAccount } from "./wallet.js";
+
+function Copy({ label, value }) {
+  const [copied, setCopied] = useState(false);
+  useEffect(() => setCopied(false), [value]);
+  return (
+    <div className="copy"><span>{label}</span><code>{value}</code>
+      <button type="button" className="second" onClick={() => navigator.clipboard.writeText(value).then(() => setCopied(true))}>{copied ? "Copied" : "Copy"}</button></div>
+  );
+}
+
+export function GetPaid() {
+  const account = useAccount();
+  const [text, setText] = useState(new URLSearchParams(location.search).get("domain") ?? "");
+  const [typed, setTyped] = useState(null);
+  const [note, setNote] = useState(null);
+  const [busy, setBusy] = useState(false);
+  const address = (typed ?? account?.address ?? "").trim();
+  const d = useDomain(text);
+  const s = d.info?.status;
+  const data = usePayments(d.name && d.info ? `/domains/${d.name}/payments` : null, s);
+  const waiting = data.list?.filter((p) => p.status === "waiting" && p.deadline > Date.now() / 1000) ?? [];
+  const sums = Object.entries(waiting.reduce((t, p) => ({ ...t, [p.token]: (t[p.token] ?? 0) + Number(p.amount) }), {})).map(([k, v]) => `${Number(v.toFixed(7))} ${k}`).join(" and ");
+  const signed = s && !["unsigned", "not-registered"].includes(s);
+
+  // Keeps looking while the owner edits their DNS in another tab.
+  useEffect(() => {
+    if (!s || s === "ready" || s === "not-registered") return;
+    const t = setInterval(() => document.visibilityState === "visible" && d.again(), 25000);
+    return () => clearInterval(t);
+  }, [s, d.again]);
+
+  async function collect() {
+    setBusy(true);
+    setNote(null);
+    for (const p of waiting) await api(`/payments/${p.from}/${p.number}/claim`, {}).catch((e) => setNote(e.message));
+    await data.load();
+    setBusy(false);
+  }
+
+  return (
+    <>
+      <section className="hero">
+        <div>
+          <h1>Get paid by name.</h1>
+          <p className="lead">Add one line to your domain. Anyone can then pay you by typing your website.</p>
+          <form className="order" onSubmit={(e) => e.preventDefault()}>
+            <label>Your website
+              <input value={text} onChange={(e) => setText(e.target.value)} placeholder="yourshop.com" autoCapitalize="none" autoCorrect="off" spellCheck="false" inputMode="url" maxLength="253" />
+            </label>
+            <label>Your Stellar address
+              <input className="mono" value={address} onChange={(e) => setTyped(e.target.value)} placeholder="G… or C…" autoCapitalize="characters" autoCorrect="off" spellCheck="false" maxLength="56" aria-invalid={!!address && !isAddress(address)} />
+            </label>
+            {address && !isAddress(address) && <p className="bad" role="alert">That is not a Stellar address. It has 56 characters and starts with G or C.</p>}
+            {d.error && <p className="bad" role="alert">{d.error.message} <button type="button" className="link" onClick={d.again}>Check again</button></p>}
+            {s === "not-registered" && <p className="bad" role="alert">{d.info.message} Check the spelling.</p>}
+            {s && s !== "not-registered" && (
+              <ol className="checks">
+                <li className={signed ? "ok" : "todo"}>
+                  <b>{signed ? "DNSSEC is on" : "Turn on DNSSEC"}</b>
+                  {!signed && <p>{d.info.enableDnssec?.provider && `You use ${d.info.enableDnssec.provider}. `}{d.info.enableDnssec?.step} {d.info.enableDnssec?.url && <a href={d.info.enableDnssec.url} target="_blank" rel="noreferrer">Open their guide</a>}</p>}
+                </li>
+                <li className={s === "ready" ? "ok" : "todo"}>
+                  <b>{s === "ready" ? `Payments go to ${short(d.info.address)}` : "Add this TXT record"}</b>
+                  {signed && !["ready", "no-record"].includes(s) && <p className="bad">{d.info.message}</p>}
+                  {s === "ready" && isAddress(address) && address !== d.info.address && <p>To change it to {short(address)}, replace the record's value:</p>}
+                  {(s !== "ready" || address !== d.info.address) && (isAddress(address)
+                    ? <>{s !== "ready" && <Copy label="Name" value={d.info.recordName} />}<Copy label="Value" value={`v=loaf1 addr=${address}`} /></>
+                    : s !== "ready" && <p>Enter your Stellar address above to get the record.</p>)}
+                </li>
+              </ol>
+            )}
+            {sums && <div className="receipt"><p><b>{sums} is waiting for {d.name}.</b> {s === "ready" ? "It arrives by itself within a few minutes." : "It arrives by itself once your record is live."}</p>
+              {s === "ready" && <button type="button" className="main" onClick={collect} disabled={busy}>{busy ? "Collecting…" : "Collect it now"}</button>}</div>}
+            {note && <p className="bad" role="alert">{note}</p>}
+          </form>
+        </div>
+        <Loaf domain={d.name ?? text} tone={s === "ready" ? "ready" : s === "not-registered" ? "stop" : s ? "wait" : "plain"} status={d.loading ? "Checking…" : s === "ready" ? "Ready to be paid" : s === "not-registered" ? "Does not exist" : s === "unsigned" ? "DNSSEC is off" : s ? "Record missing" : "Type your website"} />
+      </section>
+      {d.info && s !== "not-registered" && <Payments title={`Payments to ${d.name}`} empty="No payments to this website yet." data={data} />}
+    </>
+  );
+}

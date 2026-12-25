@@ -7,7 +7,10 @@
     "test": "node --test \"lib/*.test.mjs\" \"server/*.test.mjs\"",
     "test:contract": "cargo test",
     "e2e": "node scripts/e2e.mjs",
-    "live": "node scripts/live.mjs"
+    "live": "node scripts/live.mjs",
+    "dev": "vite",
+    "build": "vite build",
+    "preview": "vite preview"
   },
   "dependencies": {
     "@stellar/stellar-sdk": "^16.0.0",
@@ -15,5 +18,14 @@
   },
   "engines": {
     "node": ">=22.13"
+  },
+  "devDependencies": {
+    "@creit.tech/stellar-wallets-kit": "^2.8.0",
+    "@fontsource-variable/bricolage-grotesque": "^6.0.0",
+    "@fontsource/ibm-plex-mono": "^6.0.0",
+    "@vitejs/plugin-react": "^6.4.0",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "vite": "^8.4.6"
   }
 }
