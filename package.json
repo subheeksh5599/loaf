@@ -1,0 +1,12 @@
+{
+  "name": "signpost",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "node --test lib/",
+    "live": "node scripts/live.mjs"
+  },
+  "dependencies": {
+    "@stellar/stellar-sdk": "^16.0.0"
+  }
+}
