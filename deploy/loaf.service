@@ -1,0 +1,24 @@
+# Copy the project to /opt/loaf, put the settings from .env.example in /etc/loaf.env (mode 600), then enable this.
+# The reverse proxy in front must set X-Real-IP to the caller's address; rate limits depend on it.
+[Unit]
+Description=Loaf API
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+WorkingDirectory=/opt/loaf
+ExecStart=/usr/bin/env node --disable-warning=ExperimentalWarning server/index.mjs
+EnvironmentFile=/etc/loaf.env
+Environment=DB_PATH=/var/lib/loaf/loaf.db
+StateDirectory=loaf
+DynamicUser=yes
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+MemoryMax=400M
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target

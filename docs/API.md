@@ -10,7 +10,16 @@ The server never holds money and never sees a payer's key. It builds a transacti
 2. `POST /payments` with `mode: "pay"`, or `mode: "hold"` if the domain cannot be paid yet.
 3. Call `assertPayment(xdr, {...})` from `lib/loaf.mjs` **before signing**. It throws unless the transaction is exactly what the person typed.
 4. Sign with the wallet, then `POST /transactions`.
-5. If the answer is `unknown`, send the same signed XDR again. It cannot be charged twice.
+5. If the answer is `unknown`, send the same signed payment again. It cannot be charged twice.
+
+### Passkey wallets (`C...`)
+
+The steps are the same, but `POST /payments` returns `approval` instead of `xdr`, and Loaf pays the network fee.
+
+1. Call `assertApproval(approval, {...})` before signing, with `to` set to the address shown to the payer.
+2. Have the wallet sign `approvalPayload(approval, passphrase)`. A wallet that signs Stellar authorization entries can take `approval` directly.
+3. If the wallet returns only a signature value, add it with `signApproval(approval, value)`.
+4. `POST /transactions` with `{ "approval": "<signed>" }`. An approval lasts about 8 minutes.
 
 ## Domains
 
@@ -38,9 +47,9 @@ If DNS cannot be read the answer is HTTP 502 `dns-down`, never `unsigned`.
 { "mode": "hold", "from": "G...", "domain": "shop.com", "token": "XLM", "amount": "1.5", "waitSeconds": 604800 }
 ```
 
-`token` is `XLM` or `USDC`. `waitSeconds` is for `hold` only, 600 to 7689600. The payer must be a `G...` account. Returns `{ mode, xdr, from, domain, token, amount, to, deadline }`.
+`token` is `XLM` or `USDC`. `waitSeconds` is for `hold` only, 600 to 7689600. `from` is a `G...` account or a `C...` smart wallet. Returns `{ mode, xdr or approval, from, domain, token, amount, to, deadline }`.
 
-`POST /transactions` with `{ "xdr": "<signed>" }` returns `{ hash, status, explorer }`, where status is `success` or `unknown`, plus `to` for a payment or `number` for a hold.
+`POST /transactions` with `{ "xdr": "<signed>" }` or `{ "approval": "<signed>" }` returns `{ hash, status, explorer }`, where status is `success` or `unknown`, plus `to` for a payment or `number` for a hold.
 
 `GET /payments/:from/:number` returns one held payment. `GET /accounts/:address/payments` lists everything an account sent. `GET /activity` returns the latest 20.
 
@@ -70,4 +79,4 @@ To do it immediately: `POST /payments/:from/:number/claim` or `/refund`. No sign
 
 `message` is written to be shown. 400 bad input, 404 not found, 409 cannot be done now, 429 slow down, 502 DNS or Stellar did not answer. A 409 about a domain also includes the `domain` object.
 
-Limits per minute and address: 60 lookups or prepared payments, 20 submissions, claims or refunds. Browser access needs the site listed in `ALLOWED_ORIGINS`.
+Limits per minute and address: 60 lookups or prepared payments, 20 submissions, claims or refunds. Loaf covers fees for at most 120 smart wallet payments an hour. Browser access needs the site listed in `ALLOWED_ORIGINS`.
