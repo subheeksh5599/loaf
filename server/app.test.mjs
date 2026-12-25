@@ -1,10 +1,12 @@
 import { after, before, beforeEach, test } from "node:test";
 import assert from "node:assert/strict";
 import * as S from "@stellar/stellar-sdk";
-import { approvalPayload, assertApproval, assertPayment, calls, explain, formatAmount, NETWORKS, parseAmount, readApproval, signApproval } from "../lib/loaf.mjs";
+import { approvalPayload, assertApproval, assertCancel, assertPayment, calls, explain, formatAmount, fromWire, NETWORKS, parseAmount, readApproval, signApproval } from "../lib/loaf.mjs";
 import { fakeDns } from "../test/fake-dns.mjs";
 import { createApp } from "./app.mjs";
 import { createChain } from "./chain.mjs";
+import { createNames, skeleton } from "./names.mjs";
+import { createRegistry } from "./registry.mjs";
 import { createStore } from "./store.mjs";
 
 const network = { name: "testnet", ...NETWORKS.testnet };
@@ -13,11 +15,14 @@ const other = S.StrKey.encodeContract(Buffer.alloc(32, 8));
 const ops = calls(contract);
 const payer = S.Keypair.random();
 const G = S.Keypair.random().publicKey();
-const dns = fakeDns(["ready.test", "two.test", "typo.test", "empty.test", "fresh.test"]);
+const dns = fakeDns(["ready.test", "two.test", "typo.test", "empty.test", "fresh.test", "moved.test"]);
 let app, url, store, chain, submitted;
 
 const wallet = S.StrKey.encodeContract(Buffer.alloc(32, 9));
 const sponsored = [];
+const records = new Map();
+const announced = [];
+const now = () => Math.floor(Date.now() / 1000);
 let nonce = 0;
 
 /** What Stellar's simulation returns for a smart wallet, built by hand. `change` makes it dishonest. */
@@ -30,7 +35,7 @@ function approve(from, op, change = {}) {
   });
   const to = new S.Address(fn === "pay" ? G : contract).toScVal();
   const move = inv(change.moveToken ?? S.Address.fromScVal(args[2]).toString(), change.moveFn ?? "transfer", [args[0], change.moveTo ?? to, change.moveAmount ?? args[3]]);
-  const root = inv(change.contract ?? contract, fn, fn === "pay" ? args.slice(1, 4) : args, change.subs?.(move) ?? [move]);
+  const root = inv(change.contract ?? contract, fn, fn === "pay" ? args.slice(1, 5) : args, change.subs?.(move) ?? [move]);
   const credentials = change.borrow ? x.SorobanCredentials.sorobanCredentialsSourceAccount()
     : x.SorobanCredentials.sorobanCredentialsAddress(new x.SorobanAddressCredentials({
       address: new S.Address(from).toScAddress(), nonce: x.Int64.fromString(String(++nonce)), signatureExpirationLedger: 200, signature: x.ScVal.scvVoid(),
@@ -46,7 +51,11 @@ before(async () => {
   chain = {
     relayer: payer.publicKey(),
     latest: async () => 100,
-    read: async () => ({ signed_at: 1n, expires: 2n }),
+    read: async (op) => {
+      const call = op.body().invokeHostFunctionOp().hostFunction().invokeContract();
+      if (call.functionName().toString() !== "record") return { signed_at: BigInt(now() - 5), expires: BigInt(now() + 86400) };
+      return records.get(fromWire(S.scValToNative(call.args()[0]))) ?? null;
+    },
     approval: async (from, op) => approve(from, op),
     sponsor: async ({ op, entry, find, save }) => {
       if (!find()) { sponsored.push({ op, entry }); save("saved"); }
@@ -55,12 +64,13 @@ before(async () => {
     prepare: async (from, op) => build(op, from).toXDR(),
     submit: async (tx) => (submitted = tx, { hash: tx.hash().toString("hex"), status: "success", value: 1 }),
   };
-  const keeper = { status: { ledger: 99, error: null, gap: null }, index: async () => {}, claim: async () => ({ status: "failed", code: "no-trustline", message: "x" }), refund: async () => ({ status: "success", hash: "h" }) };
+  const keeper = { status: { ledger: 99, error: null, gap: null }, index: async () => {}, announce: async (d) => announced.push(d), claim: async () => ({ status: "failed", code: "no-trustline", message: "x" }), refund: async () => ({ status: "success", hash: "h" }) };
   app = createApp({ chain, store, keeper, ops, network, contract, fetcher: dns.fetcher, origins: ["https://ok.example"], limits: { lookup: 500, relay: 12 } });
   await new Promise((r) => app.listen(0, "127.0.0.1", r));
   url = `http://127.0.0.1:${app.address().port}`;
 });
-after(() => app.close());
+const open = [];
+after(() => { app.close(); open.forEach((a) => a.close()); });
 beforeEach(() => { submitted = null; });
 
 const get = async (p, o) => { const r = await fetch(url + p, o); return { code: r.status, headers: r.headers, body: await r.json() }; };
@@ -107,9 +117,9 @@ test("a prepared payment is exactly what was asked for", async () => {
   dns.set("ready.test", [`v=loaf1 addr=${G}`]);
   const r = await post("/payments", order());
   assert.deepEqual([r.code, r.body.to], [200, G]);
-  const want = { passphrase: network.passphrase, contract, mode: "pay", from: payer.publicKey(), domain: "ready.test", token: network.tokens.XLM, amount: "1.5" };
+  const want = { passphrase: network.passphrase, contract, mode: "pay", from: payer.publicKey(), domain: "ready.test", token: network.tokens.XLM, amount: "1.5", to: G };
   assert.ok(assertPayment(r.body.xdr, want));
-  for (const lie of [{ amount: "1.6" }, { domain: "evil.test" }, { token: network.tokens.USDC }, { mode: "hold" }, { from: G }, { contract: other }])
+  for (const lie of [{ amount: "1.6" }, { domain: "evil.test" }, { token: network.tokens.USDC }, { mode: "hold" }, { from: G }, { contract: other }, { to: other }])
     assert.throws(() => assertPayment(r.body.xdr, { ...want, ...lie }), /does not match/);
 });
 
@@ -117,11 +127,11 @@ test("pay and hold are offered only when they make sense", async () => {
   dns.set("ready.test", [`v=loaf1 addr=${G}`]);
   assert.equal((await post("/payments", order({ domain: "empty.test" }))).body.error.code, "no-record");
   assert.equal((await post("/payments", order({ domain: "plain.test" }))).body.error.code, "unsigned");
-  assert.equal((await post("/payments", order({ mode: "hold", waitSeconds: 600 }))).body.error.code, "already-ready");
-  assert.equal((await post("/payments", order({ mode: "hold", domain: "nobody.test", waitSeconds: 600 }))).body.error.code, "not-registered");
-  const held = await post("/payments", order({ mode: "hold", domain: "empty.test", waitSeconds: 600 }));
+  assert.equal((await post("/payments", order({ mode: "hold", waitSeconds: 1200 }))).body.error.code, "already-ready");
+  assert.equal((await post("/payments", order({ mode: "hold", domain: "nobody.test", waitSeconds: 1200 }))).body.error.code, "not-registered");
+  const held = await post("/payments", order({ mode: "hold", domain: "empty.test", waitSeconds: 1200 }));
   assert.equal(held.code, 200);
-  assert.ok(held.body.deadline > Date.now() / 1000 + 590);
+  assert.ok(held.body.deadline > Date.now() / 1000 + 1190);
 });
 
 test("bad input is refused before anything is looked up", async () => {
@@ -221,7 +231,7 @@ test("the relayer pays for Loaf payments and nothing else", async () => {
 test("one approval leads to one transaction, however often it is sent", async () => {
   const { app: a, url: u } = await second({});
   const send = (approval) => fetch(`${u}/transactions`, { method: "POST", body: JSON.stringify({ approval }) }).then((r) => r.json());
-  const raw = approve(wallet, ops.pay(wallet, "ready.test", network.tokens.XLM, 5n, []));
+  const raw = approve(wallet, ops.pay(wallet, "ready.test", network.tokens.XLM, 5n, G, []));
   assert.equal((await send(raw)).error.code, "unsigned-transaction");
   const signed = signApproval(raw, S.nativeToScVal("signed"));
   sponsored.length = 0;
@@ -239,9 +249,10 @@ test("fees covered per hour are capped, but a retry still gets its answer", asyn
   a.close();
 });
 
-async function second(limits) {
-  const app = createApp({ chain, store: createStore(":memory:"), keeper: { status: {} }, ops, network, contract, fetcher: dns.fetcher, limits });
+async function second(limits, more = {}) {
+  const app = createApp({ chain, store: createStore(":memory:"), keeper: { status: {}, announce: async () => {} }, ops, network, contract, fetcher: dns.fetcher, limits, ...more });
   await new Promise((r) => app.listen(0, "127.0.0.1", r));
+  open.push(app);
   return { app, url: `http://127.0.0.1:${app.address().port}` };
 }
 
@@ -269,4 +280,75 @@ test("only the website's proxy can say who its visitor is", async () => {
   assert.deepEqual([await hit(key, "a"), await hit(key, "b"), await hit(key, "a")], [400, 400, 429]);
   assert.deepEqual([await hit("wrong", "c"), await hit("wrong", "d")], [400, 429]);
   app.close();
+});
+
+test("a changed address is paused, explained and put on record", async () => {
+  const before = S.Keypair.random().publicKey();
+  const rec = (o) => ({ address: before, trusted: null, signed_at: BigInt(now() - 900), first_signed: BigInt(now() - 900), ready_at: BigInt(now() - 300), settled: true, changed: false, ...o });
+  dns.set("moved.test", [`v=loaf1 addr=${G}`]);
+  const look = async (r) => { records.set("moved.test", rec(r)); return (await get("/domains/moved.test")).body; };
+
+  const fresh = await look({});
+  assert.deepEqual([fresh.status, fresh.previousAddress, announced.splice(0)], ["changed", before, ["moved.test"]]);
+  assert.ok(fresh.readyAt >= now() + 595);
+  const paid = await post("/payments", order({ domain: "moved.test" }));
+  assert.deepEqual([paid.code, paid.body.error.code, paid.body.xdr], [409, "changed", undefined]);
+  assert.equal((await post("/payments", order({ domain: "moved.test", mode: "hold", waitSeconds: 3600 }))).code, 200, "money can wait instead");
+  announced.length = 0;
+
+  const settling = { address: G, trusted: before, settled: false, changed: true };
+  assert.equal((await look({ ...settling, ready_at: BigInt(now() + 60) })).status, "changed");
+  assert.equal((await look({ ...settling, first_signed: BigInt(now() - 100) })).status, "changed", "time passed, but no new signature");
+  assert.equal((await look(settling)).status, "ready", "settled in fact, the next payment records it");
+  assert.equal((await look({ address: other, trusted: G, settled: false, changed: true })).status, "ready", "the owner put the old address back");
+  assert.equal((await look({ signed_at: BigInt(now() + 50) })).status, "stale-record");
+  assert.deepEqual(announced, [], "nothing to announce in any of these");
+});
+
+test("risky names need the payer to confirm", async () => {
+  const dates = { registered: now() - 3 * 86400, expires: now() + 5 * 86400 };
+  const { url: u } = await second({}, { similar: (d) => (d === "ready.test" ? "real.test" : null), registry: async () => dates });
+  const ask = (b) => fetch(`${u}/payments`, { method: "POST", body: JSON.stringify(order(b)) }).then((r) => r.json());
+  dns.set("ready.test", [`v=loaf1 addr=${G}`]);
+  const no = await ask({});
+  assert.deepEqual([no.error.code, no.warnings.map((w) => w.code), no.xdr], ["confirm", ["lookalike", "new-domain"], undefined]);
+  assert.ok((await ask({ confirm: true })).xdr);
+  const wait = (days) => ask({ domain: "empty.test", mode: "hold", waitSeconds: days * 86400 });
+  assert.deepEqual((await wait(7)).warnings.map((w) => w.code), ["new-domain", "expires"]);
+  assert.deepEqual((await wait(1)).warnings.map((w) => w.code), ["new-domain"]);
+});
+
+test("lookalikes are caught and ordinary names are left alone", () => {
+  const similar = createNames(["google.com", "circle.com", "kraken.com", "moneygram.com", "bbc.co.uk"]);
+  for (const [fake, real] of [["circ1e.com", "circle.com"], ["cirlce.com", "circle.com"], ["circe.com", "circle.com"], ["rnoneygram.com", "moneygram.com"],
+    ["kra\u043aen.com", null], [new URL("http://kr\u0430ken.com").hostname, "kraken.com"], ["circle.com.pay-now.io", "circle.com"], ["circle.co", "circle.com"]])
+    if (real) assert.equal(similar(fake), real, fake);
+  for (const fine of ["circle.com", "pay.circle.com", "bakery.com", "bbc.com", "shop.co.uk", "abc.co.uk"]) assert.equal(similar(fine), null, fine);
+  assert.equal(skeleton("paypa1.com"), skeleton("paypal.com"));
+});
+
+test("registry dates are optional and never block a payment", async () => {
+  const reply = (body, ok = true) => ({ ok, json: async () => body });
+  const list = { services: [[["test"], ["https://rdap.example/"]]] };
+  const asked = [];
+  const lookup = createRegistry({ fetcher: async (url) => {
+    asked.push(url);
+    if (url.includes("iana")) return reply(list);
+    return url.endsWith("/shop.co.test") ? reply({ events: [{ eventAction: "registration", eventDate: "2026-01-01T00:00:00Z" }] }) : reply({}, false);
+  } });
+  assert.deepEqual(await lookup("shop.co.test"), { registered: 1767225600, expires: null });
+  assert.equal(await lookup("shop.unknown"), null);
+  await lookup("shop.co.test");
+  assert.equal(asked.length, 3, "answers are remembered");
+  assert.equal(await createRegistry({ fetcher: async () => { throw new Error("down"); } })("a.test"), null);
+});
+
+test("only the sender's own waiting payment can be taken back", async () => {
+  store.held({ from: payer.publicKey(), number: 41, domain: "empty.test", token: network.tokens.XLM, amount: "5", deadline: now() + 900, at: now(), tx: "t" });
+  const r = await post(`/payments/${payer.publicKey()}/41/cancel`, {});
+  const want = { passphrase: network.passphrase, contract, from: payer.publicKey(), number: 41 };
+  assert.ok(assertCancel(r.body.xdr, want));
+  assert.throws(() => assertCancel(r.body.xdr, { ...want, number: 42 }), /does not match/);
+  assert.throws(() => assertCancel(build(ops.refund(payer.publicKey(), 41)).toXDR(), want), /does not match/);
+  assert.equal((await post(`/payments/${payer.publicKey()}/999/cancel`, {})).code, 404);
 });

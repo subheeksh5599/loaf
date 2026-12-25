@@ -3,6 +3,8 @@ import { calls, NETWORKS } from "../lib/loaf.mjs";
 import { createApp } from "./app.mjs";
 import { createChain } from "./chain.mjs";
 import { createKeeper } from "./keeper.mjs";
+import { createNames } from "./names.mjs";
+import { createRegistry } from "./registry.mjs";
 import { createStore } from "./store.mjs";
 
 const { RELAYER_SECRET, DB_PATH = "loaf.db", PORT = "8787", HOST = "127.0.0.1", ALLOWED_ORIGINS = "", PROXY_KEY = "", RPC_URL } = process.env;
@@ -23,7 +25,7 @@ if ((store.meta("contract") ?? contract) !== contract) {
 store.setMeta("contract", contract);
 const ops = calls(contract);
 const keeper = createKeeper({ chain, store, ops, contract, startLedger: deployment.ledger });
-const app = createApp({ chain, store, keeper, ops, network, contract, origins: ALLOWED_ORIGINS.split(",").filter(Boolean), proxyKey: PROXY_KEY });
+const app = createApp({ chain, store, keeper, ops, network, contract, origins: ALLOWED_ORIGINS.split(",").filter(Boolean), proxyKey: PROXY_KEY, delay: deployment.settleSeconds, similar: createNames(), registry: createRegistry() });
 
 keeper.start();
 app.listen(Number(PORT), HOST, () => console.log(`Loaf API on http://${HOST}:${PORT} (${network.name}, ${contract})`));

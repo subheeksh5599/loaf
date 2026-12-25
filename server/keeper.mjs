@@ -5,13 +5,14 @@ import { explain, fromWire } from "../lib/loaf.mjs";
 const nowSeconds = () => Math.floor(Date.now() / 1000);
 
 /** Follows contract events, delivers waiting money when a domain joins, and refunds it when time runs out. */
-export function createKeeper({ chain, store, ops, contract, startLedger, fetcher, log = console.log, checkEvery = 60 }) {
+export function createKeeper({ chain, store, ops, contract, startLedger, fetcher, log = console.log, checkEvery = 60, announcesPerHour = 60 }) {
   const filters = [{ type: "contract", contractIds: [contract] }];
   const status = { ledger: Number(store.meta("ledger") ?? 0), at: 0, error: null, gap: store.meta("gap") ?? null };
 
   function apply(e) {
     const [kind, domain, from] = e.topic.map((t) => S.scValToNative(t));
     const v = S.scValToNative(e.value);
+    if (kind === "announced") return void store.announce(fromWire(domain), v.address, Number(v.ready_at), v.changed);
     const row = {
       id: e.id, domain: fromWire(domain), from, number: v.number, token: v.token, amount: String(v.amount), to: v.to,
       deadline: Number(v.deadline ?? 0), at: Math.floor(Date.parse(e.ledgerClosedAt) / 1000), tx: e.txHash,
@@ -61,17 +62,44 @@ export function createKeeper({ chain, store, ops, contract, startLedger, fetcher
       return r;
     } catch (e) {
       const why = explain(e, contract);
-      store.problem(p.sender, p.number, why.message);
+      if (why.code !== "not-settled") store.problem(p.sender, p.number, why.message);
       log(`${what} ${p.domain} ${p.sender.slice(0, 6)}#${p.number} refused: ${why.code}`);
       return { status: "failed", ...why };
     }
   }
 
   const refund = (p) => settle(p, ops.refund(p.sender, p.number), "refund");
+
+  const running = new Map();
+  let recent = [];
+  /** Puts a new address on record so its settling time starts. One at a time per domain, and capped, because the relayer pays. */
+  function announce(domain, links) {
+    if (running.has(domain)) return running.get(domain);
+    recent = recent.filter((t) => t > Date.now() - 3_600_000);
+    if (recent.length >= announcesPerHour) return Promise.reject(new Error("too many announcements this hour"));
+    recent.push(Date.now());
+    const run = chain.relay(ops.announce(domain, links)).then((r) => {
+      if (r.status === "failed") throw r.error;
+      log(`announce ${domain}: ${r.status} ${r.hash}`);
+      return r;
+    }).finally(() => running.delete(domain));
+    running.set(domain, run);
+    return run;
+  }
+
+  /** Announces if needed, waits for the address to settle, then delivers. The contract enforces all of it. */
   async function claim(p) {
     const { links, records } = await buildProof(paymentName(p.domain), { fetcher });
-    readRecord(records);
-    return settle(p, ops.claim(p.sender, p.number, links), "claim");
+    const address = readRecord(records);
+    let seen = await chain.read(ops.record(p.domain));
+    if (!seen || (seen.address !== address && seen.trusted !== address)) {
+      await announce(p.domain, links);
+      seen = await chain.read(ops.record(p.domain));
+    }
+    const readyAt = Number(seen?.ready_at ?? 0);
+    if (seen && !seen.settled && nowSeconds() < readyAt) return { status: "settling", readyAt };
+    const r = await settle(p, ops.claim(p.sender, p.number, links), "claim");
+    return r.code === "not-settled" ? { status: "settling", readyAt } : r;
   }
 
   async function sweep() {
@@ -79,14 +107,23 @@ export function createKeeper({ chain, store, ops, contract, startLedger, fetcher
     for (const p of store.overdue(now - 5)) await refund(p);
     for (const { domain, tries } of store.due(now)) {
       let ok = true;
+      let soon = null;
       try {
-        for (const p of store.claimable(domain, now)) ok = (await claim(p)).status !== "failed" && ok;
+        for (const p of store.claimable(domain, now)) {
+          const r = await claim(p);
+          if (r.status === "failed") ok = false;
+          if (r.status === "settling") {
+            ok = false;
+            soon = r.readyAt > now ? r.readyAt + 2 : null;
+            break;
+          }
+        }
       } catch (e) {
         ok = false; // no record yet, unsigned, or DNS is down: look again later
         if (!e.code) log(`check ${domain}: ${e.message}`);
       }
       // Up to 16 times slower for domains that stay silent.
-      store.checked(domain, now + checkEvery * (ok ? 1 : 2 ** Math.min(tries, 4)), ok ? 0 : tries + 1);
+      store.checked(domain, soon ?? now + checkEvery * (ok ? 1 : 2 ** Math.min(tries, 4)), ok || soon ? 0 : tries + 1);
     }
   }
 
@@ -96,6 +133,11 @@ export function createKeeper({ chain, store, ops, contract, startLedger, fetcher
     try {
       await index();
       await sweep();
+      // The contract's own rent, so no payer is ever charged for it.
+      if (Number(store.meta("extended") ?? 0) < Date.now() - 7 * 86_400_000) {
+        const r = await chain.relay(ops.extend());
+        if (r.status === "success") store.setMeta("extended", Date.now());
+      }
       await index();
       status.error = null;
     } catch (e) {
@@ -104,5 +146,5 @@ export function createKeeper({ chain, store, ops, contract, startLedger, fetcher
     }
     if (!stopped) timer = setTimeout(tick, 5000);
   }
-  return { status, index, sweep, claim, refund, start: tick, stop() { stopped = true; clearTimeout(timer); } };
+  return { status, index, sweep, claim, refund, announce, start: tick, stop() { stopped = true; clearTimeout(timer); } };
 }

@@ -19,7 +19,7 @@ const GUIDES = [
   [/awsdns/, "Amazon Route 53", "Turn on DNSSEC signing for the hosted zone, then add the DS record at your registrar.", "https://docs.aws.amazon.com/Route53/latest/DeveloperGuide/dns-configuring-dnssec.html"],
 ];
 
-export function createApp({ chain, store, keeper, ops, network, contract, fetcher, origins = [], limits = {}, proxyKey = "" }) {
+export function createApp({ chain, store, keeper, ops, network, contract, fetcher, origins = [], limits = {}, proxyKey = "", delay = 600, similar = () => null, registry = async () => null }) {
   const symbols = Object.fromEntries(Object.entries(network.tokens).map(([k, v]) => [v, k]));
   const proofs = new Map();
 
@@ -40,18 +40,55 @@ export function createApp({ chain, store, keeper, ops, network, contract, fetche
     return g ? { provider: g[1], step: g[2], url: g[3] } : { provider: null, step: "Ask your DNS provider to turn on DNSSEC.", url: null };
   }
 
-  /** ready | no-record | unsigned | not-registered | a record problem. DNS trouble is an error, never "unsigned". */
+  const MONTH = 30 * 86_400;
+  const date = (t) => new Date(t * 1000).toISOString().slice(0, 10);
+
+  /** Reasons to look twice. The payer has to confirm them. */
+  function warningsFor(domain, dates, deadline) {
+    const now = Date.now() / 1000;
+    const alike = similar(domain);
+    return [
+      alike && { code: "lookalike", message: `This is not ${alike}. Check the spelling.`, similarTo: alike },
+      !alike && domain.includes("xn--") && { code: "special-letters", message: "This name uses letters that can look like ordinary ones. Check it with the owner." },
+      dates?.registered > now - MONTH && { code: "new-domain", message: `This website was registered on ${date(dates.registered)}. Scam sites are often this new.` },
+      deadline && dates?.expires && dates.expires < deadline && { code: "expires", message: `This website's registration runs out on ${date(dates.expires)}. If the owner does not renew it, someone else could get it and your money.` },
+    ].filter(Boolean);
+  }
+
+  /**
+   * ready | changed | no-record | unsigned | not-registered | a record problem.
+   * DNS trouble is an error, never "unsigned".
+   */
   async function inspect(domain) {
+    const [state, dates] = await Promise.all([status(domain), registry(domain)]);
+    return { ...state, warnings: state.status === "not-registered" ? [] : warningsFor(domain, dates), registrationEnds: dates?.expires ?? null };
+  }
+
+  async function status(domain) {
     const base = { domain, recordName: paymentName(domain) };
     try {
       const p = await proof(domain);
       const address = readRecord(p.records);
-      const checked = await chain.read(ops.prove(p.links)).catch((e) => {
+      const failed = (e) => {
         const why = explain(e, contract);
         if (why.code === "failed") throw new ApiError(502, "stellar-down", "Stellar did not answer. Try again.");
         throw new DnsError(why.code, why.message);
-      });
-      return { ...base, status: "ready", address, signedBy: p.zone, signedAt: Number(checked.signed_at), expiresAt: Number(checked.expires) };
+      };
+      const [checked, seen] = await Promise.all([chain.read(ops.prove(p.links)).catch(failed), chain.read(ops.record(domain)).catch(failed)]);
+      const signedAt = Number(checked.signed_at);
+      const found = { ...base, address, signedBy: p.zone, signedAt, expiresAt: Number(checked.expires) };
+      if (!seen) return { ...found, status: "ready", firstTime: true };
+
+      const same = seen.address === address;
+      if (signedAt < seen.signed_at || (signedAt === Number(seen.signed_at) && !same)) throw new DnsError("stale-record", "This domain changed its address recently and the old record is still being served. Try again in a few minutes.");
+      const now = Math.floor(Date.now() / 1000);
+      const settled = seen.settled || !seen.changed || (now >= seen.ready_at && signedAt >= Number(seen.first_signed) + delay);
+      if (same ? settled : seen.trusted === address) return { ...found, status: "ready", firstTime: false };
+      if (!same) keeper.announce(domain, p.links).catch((e) => console.error("announce", domain, e.message));
+      return {
+        ...found, status: "changed", previousAddress: seen.trusted ?? (same ? null : seen.address), readyAt: same ? Number(seen.ready_at) : now + delay,
+        message: `${domain} changed its payment address recently. Paying it directly is paused in case the website was stolen.`,
+      };
     } catch (e) {
       if (!(e instanceof DnsError)) throw e;
       if (e.code === "unreachable" || e.code === "bad-answer") throw new ApiError(502, "dns-down", "The domain's DNS could not be read. Try again.");
@@ -63,7 +100,14 @@ export function createApp({ chain, store, keeper, ops, network, contract, fetche
     kind: p.kind, domain: p.domain, from: p.sender, number: p.number, token: symbols[p.token] ?? p.token,
     amount: formatAmount(p.amount), status: p.status, to: p.recipient, deadline: p.deadline, createdAt: p.created_at,
     createdTx: p.created_tx, settledAt: p.settled_at, settledTx: p.settled_tx, problem: p.problem,
+    release: p.status === "waiting" ? release(p.domain) : null,
   });
+
+  /** Who is about to collect, once their address has settled. */
+  function release(domain) {
+    const r = store.announced(domain);
+    return r ? { to: r.address, readyAt: r.ready_at, changed: !!r.changed } : null;
+  }
 
   function domainOf(text) {
     try { return cleanDomain(text); } catch (e) { throw bad("bad-domain", e.message); }
@@ -92,16 +136,18 @@ export function createApp({ chain, store, keeper, ops, network, contract, fetche
     let op, deadline;
     if (b.mode === "pay") {
       if (state.status !== "ready") throw new ApiError(409, state.status, state.message, { domain: state });
-      op = ops.pay(from, domain, token, amount, (await proof(domain)).links);
+      op = ops.pay(from, domain, token, amount, state.address, (await proof(domain)).links);
     } else {
       if (state.status === "ready") throw new ApiError(409, "already-ready", "This domain can be paid right now.", { domain: state });
       // Anyone could register a free name later and take the money.
       if (state.status === "not-registered") throw new ApiError(409, state.status, state.message, { domain: state });
       const wait = b.waitSeconds;
-      if (!Number.isInteger(wait) || wait < 600 || wait > 89 * 86_400) throw bad("bad-deadline", "waitSeconds must be between 600 (10 minutes) and 7689600 (89 days).");
+      if (!Number.isInteger(wait) || wait < delay + 600 || wait > MONTH - 600) throw bad("bad-deadline", `waitSeconds must be between ${delay + 600} and ${MONTH - 600} (just under 30 days).`);
       deadline = Math.floor(Date.now() / 1000) + wait;
       op = ops.hold(from, domain, token, amount, BigInt(deadline));
     }
+    const warnings = warningsFor(domain, { registered: null, ...(await registry(domain)) }, deadline);
+    if (warnings.length && b.confirm !== true) throw new ApiError(409, "confirm", "Check this website before you pay.", { warnings });
     try {
       const signThis = from[0] === "C" ? { approval: await chain.approval(from, op) } : { xdr: await chain.prepare(from, op) };
       return { mode: b.mode, ...signThis, from, domain, token: b.token, amount: formatAmount(amount), to: state.address ?? null, deadline: deadline ?? null };
@@ -119,41 +165,52 @@ export function createApp({ chain, store, keeper, ops, network, contract, fetche
   async function submit(b) {
     if (b.approval !== undefined) return submitApproval(b.approval);
     const call = typeof b.xdr === "string" && readCall(b.xdr, network.passphrase, contract);
-    if (!call || !["pay", "hold"].includes(call.fn)) throw bad("bad-transaction", "Only Loaf payments can be sent here.");
+    if (!call || !["pay", "hold", "cancel"].includes(call.fn)) throw bad("bad-transaction", "Only Loaf payments can be sent here.");
     if (!call.tx.signatures.length) throw bad("unsigned-transaction", "The payment has not been signed.");
-    return report(await chain.submit(call.tx), call.fn);
+    return report(await chain.submit(call.tx), call.fn, call.args[4]);
   }
 
   /** The approval itself says what to pay, so nothing else in the request is believed. */
   async function submitApproval(encoded) {
     const a = typeof encoded === "string" && readApproval(encoded, contract);
-    if (!a || domainOf(a.domain) !== a.domain) throw bad("bad-transaction", "Only Loaf payments can be sent here.");
+    if (!a || (a.mode !== "cancel" && domainOf(a.domain) !== a.domain)) throw bad("bad-transaction", "Only Loaf payments can be sent here.");
     if (!a.signed) throw bad("unsigned-transaction", "The payment has not been signed.");
     const now = Math.floor(Date.now() / 1000);
     let op = null;
     if (!store.sponsored(a.id)) {
       if (store.sponsoredSince(now - 3600) >= perHour) throw new ApiError(429, "slow-down", "Loaf has covered too many fees this hour. Try again later.");
-      if (a.mode === "hold") op = ops.hold(a.from, a.domain, a.token, a.amount, a.deadline);
+      if (a.mode === "cancel") op = ops.cancel(a.from, a.number);
+      else if (a.mode === "hold") op = ops.hold(a.from, a.domain, a.token, a.amount, a.deadline);
       else {
         const p = await proof(a.domain).catch((e) => { throw new ApiError(e.code === "unreachable" ? 502 : 409, e.code ?? "failed", e.message); });
-        op = ops.pay(a.from, a.domain, a.token, a.amount, p.links);
+        op = ops.pay(a.from, a.domain, a.token, a.amount, a.to, p.links);
       }
     }
     try {
       const r = await chain.sponsor({ op, entry: a.entry, find: () => store.sponsored(a.id), save: (x) => store.saveSponsored(a.id, x, now) });
-      return report(r, a.mode);
+      return report(r, a.mode, a.to);
     } catch (e) {
       throw e instanceof ApiError ? e : chainError(e);
     }
   }
 
-  function report(r, mode) {
+  function report(r, mode, to) {
     const out = { hash: r.hash, status: r.status, explorer: `${network.explorer}/tx/${r.hash}` };
-    if (r.status === "success") return { ...out, ...(mode === "hold" ? { number: r.value } : { to: r.value }) };
+    if (r.status === "success") return { ...out, ...(mode === "hold" && { number: r.value }), ...(mode === "pay" && { to }) };
     if (r.status === "unknown") return { ...out, message: "Stellar has not confirmed this yet. Send the same signed payment again to check; it cannot be charged twice." };
     const why = /txBadAuth/i.test(r.error.message) ? { code: "bad-signature", message: "The signature does not belong to the sending account." }
       : /txBadSeq|txTooLate/i.test(r.error.message) ? { code: "out-of-date", message: "This payment went out of date. Prepare it again." } : explain(r.error, contract);
     throw new ApiError(409, why.code, why.message, out);
+  }
+
+  async function cancel(p) {
+    if (p.status !== "waiting") throw new ApiError(409, "not-found", "That payment was already collected or returned.");
+    const op = ops.cancel(p.sender, p.number);
+    try {
+      return { mode: "cancel", number: p.number, ...(p.sender[0] === "C" ? { approval: await chain.approval(p.sender, op) } : { xdr: await chain.prepare(p.sender, op) }) };
+    } catch (e) {
+      throw chainError(e);
+    }
   }
 
   async function settle(p, how) {
@@ -168,7 +225,7 @@ export function createApp({ chain, store, keeper, ops, network, contract, fetche
     }
     if (r.status === "failed") throw new ApiError(409, r.code, r.message);
     await keeper.index().catch(() => {});
-    return { hash: r.hash ?? null, status: r.status, payment: view(store.payment(p.sender, p.number)) };
+    return { hash: r.hash ?? null, status: r.status, ...(r.readyAt && { readyAt: r.readyAt }), payment: view(store.payment(p.sender, p.number)) };
   }
 
   const routes = [
@@ -177,7 +234,7 @@ export function createApp({ chain, store, keeper, ops, network, contract, fetche
       const lag = ledger - keeper.status.ledger;
       return { ok: lag < 60 && !keeper.status.error, network: network.name, contract, ledger, indexedLedger: keeper.status.ledger, keeperError: keeper.status.error, historyGap: keeper.status.gap, relayer: chain.relayer, relayerXlm: formatAmount(balance) };
     }],
-    ["GET", /^\/config$/, () => ({ network: network.name, passphrase: network.passphrase, rpc: network.rpc, explorer: network.explorer, contract, tokens: network.tokens })],
+    ["GET", /^\/config$/, () => ({ network: network.name, passphrase: network.passphrase, rpc: network.rpc, explorer: network.explorer, contract, tokens: network.tokens, settleSeconds: delay })],
     ["GET", /^\/domains\/([^/]+)$/, (m) => inspect(domainOf(m[1])), "lookup"],
     ["GET", /^\/domains\/([^/]+)\/payments$/, (m) => ({ payments: store.byDomain(domainOf(m[1])).map(view) })],
     ["GET", /^\/accounts\/([^/]+)\/payments$/, (m) => ({ payments: store.bySender(sender(m[1])).map(view) })],
@@ -186,6 +243,7 @@ export function createApp({ chain, store, keeper, ops, network, contract, fetche
     ["POST", /^\/transactions$/, (_, b) => submit(b), "relay"],
     ["GET", /^\/payments\/([^/]+)\/([^/]+)$/, (m) => view(held(m[1], m[2]))],
     ["POST", /^\/payments\/([^/]+)\/([^/]+)\/(claim|refund)$/, (m) => settle(held(m[1], m[2]), m[3]), "relay"],
+    ["POST", /^\/payments\/([^/]+)\/([^/]+)\/cancel$/, (m) => cancel(held(m[1], m[2])), "lookup"],
   ];
 
   const { perHour = 120, ...buckets } = limits;

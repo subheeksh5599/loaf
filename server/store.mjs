@@ -14,6 +14,7 @@ export function createStore(path) {
     CREATE INDEX IF NOT EXISTS by_sender ON payments (sender, created_at);
     CREATE INDEX IF NOT EXISTS by_status ON payments (status, deadline);
     CREATE TABLE IF NOT EXISTS checks (domain TEXT PRIMARY KEY, next_at INTEGER NOT NULL, tries INTEGER NOT NULL);
+    CREATE TABLE IF NOT EXISTS announced (domain TEXT PRIMARY KEY, address TEXT NOT NULL, ready_at INTEGER NOT NULL, changed INTEGER NOT NULL);
     CREATE TABLE IF NOT EXISTS sponsored (id TEXT PRIMARY KEY, xdr TEXT NOT NULL, at INTEGER NOT NULL);
     CREATE INDEX IF NOT EXISTS sponsored_at ON sponsored (at);
   `);
@@ -39,7 +40,13 @@ export function createStore(path) {
     add: db.prepare("INSERT INTO sponsored VALUES (?, ?, ?)"),
     count: db.prepare("SELECT COUNT(*) AS n FROM sponsored WHERE at > ?"),
   };
+  const announced = {
+    set: db.prepare("INSERT INTO announced VALUES (?, ?, ?, ?) ON CONFLICT (domain) DO UPDATE SET address = excluded.address, ready_at = excluded.ready_at, changed = excluded.changed"),
+    get: db.prepare("SELECT * FROM announced WHERE domain = ?"),
+  };
   return {
+    announce: (domain, address, readyAt, changed) => announced.set.run(domain, address, readyAt, changed ? 1 : 0),
+    announced: (domain) => announced.get.get(domain),
     sponsored: (id) => sponsored.get.get(id)?.xdr,
     saveSponsored: (id, xdr, at) => sponsored.add.run(id, xdr, at),
     sponsoredSince: (at) => sponsored.count.get(at).n,
