@@ -260,3 +260,13 @@ test("resending a payment that already went through reports success", async () =
   c.server.getTransaction = async () => { throw new Error("down"); };
   await assert.rejects(c.submit(tx), /down/, "without an answer it must not say the payment failed");
 });
+
+test("only the website's proxy can say who its visitor is", async () => {
+  const app = createApp({ chain, store: createStore(":memory:"), keeper: { status: {} }, ops, network, contract, fetcher: dns.fetcher, limits: { relay: 1 }, proxyKey: "k".repeat(32) });
+  await new Promise((r) => app.listen(0, "127.0.0.1", r));
+  const hit = (key, client) => fetch(`http://127.0.0.1:${app.address().port}/transactions`, { method: "POST", body: "{}", headers: { "x-loaf-key": key, "x-loaf-client": client } }).then((r) => r.status);
+  const key = "k".repeat(32);
+  assert.deepEqual([await hit(key, "a"), await hit(key, "b"), await hit(key, "a")], [400, 400, 429]);
+  assert.deepEqual([await hit("wrong", "c"), await hit("wrong", "d")], [400, 429]);
+  app.close();
+});

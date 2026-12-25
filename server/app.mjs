@@ -1,3 +1,4 @@
+import { timingSafeEqual } from "node:crypto";
 import { createServer } from "node:http";
 import * as S from "@stellar/stellar-sdk";
 import { buildProof, cleanDomain, DnsError, nameservers, paymentName, readRecord } from "../lib/dns.mjs";
@@ -18,7 +19,7 @@ const GUIDES = [
   [/awsdns/, "Amazon Route 53", "Turn on DNSSEC signing for the hosted zone, then add the DS record at your registrar.", "https://docs.aws.amazon.com/Route53/latest/DeveloperGuide/dns-configuring-dnssec.html"],
 ];
 
-export function createApp({ chain, store, keeper, ops, network, contract, fetcher, origins = [], limits = {} }) {
+export function createApp({ chain, store, keeper, ops, network, contract, fetcher, origins = [], limits = {}, proxyKey = "" }) {
   const symbols = Object.fromEntries(Object.entries(network.tokens).map(([k, v]) => [v, k]));
   const proofs = new Map();
 
@@ -199,6 +200,15 @@ export function createApp({ chain, store, keeper, ops, network, contract, fetche
     if (n > perMinute[bucket]) throw new ApiError(429, "slow-down", "Too many requests. Wait a minute and try again.");
   }
 
+  /** The website's proxy names its visitor and proves itself with a key; the local reverse proxy uses X-Real-IP. */
+  function caller(req) {
+    const given = Buffer.from(String(req.headers["x-loaf-key"] ?? ""));
+    const key = Buffer.from(proxyKey);
+    if (key.length && given.length === key.length && timingSafeEqual(given, key)) return String(req.headers["x-loaf-client"] ?? "site");
+    const peer = req.socket.remoteAddress;
+    return (peer === "127.0.0.1" && req.headers["x-real-ip"]) || peer;
+  }
+
   async function body(req) {
     let size = 0;
     const parts = [];
@@ -233,7 +243,7 @@ export function createApp({ chain, store, keeper, ops, network, contract, fetche
       if (!found.length) throw new ApiError(404, "no-route", "Nothing here.");
       const route = found.find(([m]) => m === req.method);
       if (!route) throw new ApiError(405, "wrong-method", "Wrong method.");
-      if (route[3]) limit(req.socket.remoteAddress === "127.0.0.1" && req.headers["x-real-ip"] || req.socket.remoteAddress, route[3]);
+      if (route[3]) limit(caller(req), route[3]);
       send(200, await route[2](route[1].exec(path), req.method === "POST" ? await body(req) : null));
     } catch (e) {
       if (e instanceof ApiError) return send(e.status, { error: { code: e.code, message: e.message }, ...e.extra });

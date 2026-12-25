@@ -5,7 +5,7 @@ import { createChain } from "./chain.mjs";
 import { createKeeper } from "./keeper.mjs";
 import { createStore } from "./store.mjs";
 
-const { RELAYER_SECRET, DB_PATH = "loaf.db", PORT = "8787", HOST = "127.0.0.1", ALLOWED_ORIGINS = "", RPC_URL } = process.env;
+const { RELAYER_SECRET, DB_PATH = "loaf.db", PORT = "8787", HOST = "127.0.0.1", ALLOWED_ORIGINS = "", PROXY_KEY = "", RPC_URL } = process.env;
 if (!RELAYER_SECRET) {
   console.error("RELAYER_SECRET is not set");
   process.exit(1);
@@ -23,7 +23,7 @@ if ((store.meta("contract") ?? contract) !== contract) {
 store.setMeta("contract", contract);
 const ops = calls(contract);
 const keeper = createKeeper({ chain, store, ops, contract, startLedger: deployment.ledger });
-const app = createApp({ chain, store, keeper, ops, network, contract, origins: ALLOWED_ORIGINS.split(",").filter(Boolean) });
+const app = createApp({ chain, store, keeper, ops, network, contract, origins: ALLOWED_ORIGINS.split(",").filter(Boolean), proxyKey: PROXY_KEY });
 
 keeper.start();
 app.listen(Number(PORT), HOST, () => console.log(`Loaf API on http://${HOST}:${PORT} (${network.name}, ${contract})`));
