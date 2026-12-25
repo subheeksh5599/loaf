@@ -14,6 +14,8 @@ export function createStore(path) {
     CREATE INDEX IF NOT EXISTS by_sender ON payments (sender, created_at);
     CREATE INDEX IF NOT EXISTS by_status ON payments (status, deadline);
     CREATE TABLE IF NOT EXISTS checks (domain TEXT PRIMARY KEY, next_at INTEGER NOT NULL, tries INTEGER NOT NULL);
+    CREATE TABLE IF NOT EXISTS sponsored (id TEXT PRIMARY KEY, xdr TEXT NOT NULL, at INTEGER NOT NULL);
+    CREATE INDEX IF NOT EXISTS sponsored_at ON sponsored (at);
   `);
   const heldId = (sender, number) => `${sender}:${number}`;
   const q = {
@@ -32,7 +34,15 @@ export function createStore(path) {
     claimable: db.prepare("SELECT * FROM payments WHERE status = 'waiting' AND domain = ? AND deadline > ? ORDER BY created_at LIMIT 50"),
     check: db.prepare("INSERT INTO checks VALUES (?, ?, ?) ON CONFLICT (domain) DO UPDATE SET next_at = excluded.next_at, tries = excluded.tries"),
   };
+  const sponsored = {
+    get: db.prepare("SELECT xdr FROM sponsored WHERE id = ?"),
+    add: db.prepare("INSERT INTO sponsored VALUES (?, ?, ?)"),
+    count: db.prepare("SELECT COUNT(*) AS n FROM sponsored WHERE at > ?"),
+  };
   return {
+    sponsored: (id) => sponsored.get.get(id)?.xdr,
+    saveSponsored: (id, xdr, at) => sponsored.add.run(id, xdr, at),
+    sponsoredSince: (at) => sponsored.count.get(at).n,
     meta: (k) => q.get.get(k)?.v,
     setMeta: (k, v) => q.set.run(k, String(v)),
     held: (e) => q.add.run(heldId(e.from, e.number), "held", e.domain, e.from, e.number, e.token, e.amount, "waiting", null, e.deadline, e.at, e.tx),

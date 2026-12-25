@@ -1,9 +1,10 @@
 import { after, before, beforeEach, test } from "node:test";
 import assert from "node:assert/strict";
 import * as S from "@stellar/stellar-sdk";
-import { assertPayment, calls, explain, formatAmount, NETWORKS, parseAmount } from "../lib/loaf.mjs";
+import { approvalPayload, assertApproval, assertPayment, calls, explain, formatAmount, NETWORKS, parseAmount, readApproval, signApproval } from "../lib/loaf.mjs";
 import { fakeDns } from "../test/fake-dns.mjs";
 import { createApp } from "./app.mjs";
+import { createChain } from "./chain.mjs";
 import { createStore } from "./store.mjs";
 
 const network = { name: "testnet", ...NETWORKS.testnet };
@@ -15,6 +16,28 @@ const G = S.Keypair.random().publicKey();
 const dns = fakeDns(["ready.test", "two.test", "typo.test", "empty.test", "fresh.test"]);
 let app, url, store, chain, submitted;
 
+const wallet = S.StrKey.encodeContract(Buffer.alloc(32, 9));
+const sponsored = [];
+let nonce = 0;
+
+/** What Stellar's simulation returns for a smart wallet, built by hand. `change` makes it dishonest. */
+function approve(from, op, change = {}) {
+  const x = S.xdr, call = op.body().invokeHostFunctionOp().hostFunction().invokeContract();
+  const args = call.args(), fn = call.functionName().toString();
+  const inv = (c, name, a, subs = []) => new x.SorobanAuthorizedInvocation({
+    function: x.SorobanAuthorizedFunction.sorobanAuthorizedFunctionTypeContractFn(new x.InvokeContractArgs({ contractAddress: new S.Address(c).toScAddress(), functionName: name, args: a })),
+    subInvocations: subs,
+  });
+  const to = new S.Address(fn === "pay" ? G : contract).toScVal();
+  const move = inv(change.moveToken ?? S.Address.fromScVal(args[2]).toString(), change.moveFn ?? "transfer", [args[0], change.moveTo ?? to, change.moveAmount ?? args[3]]);
+  const root = inv(change.contract ?? contract, fn, fn === "pay" ? args.slice(1, 4) : args, change.subs?.(move) ?? [move]);
+  const credentials = change.borrow ? x.SorobanCredentials.sorobanCredentialsSourceAccount()
+    : x.SorobanCredentials.sorobanCredentialsAddress(new x.SorobanAddressCredentials({
+      address: new S.Address(from).toScAddress(), nonce: x.Int64.fromString(String(++nonce)), signatureExpirationLedger: 200, signature: x.ScVal.scvVoid(),
+    }));
+  return new x.SorobanAuthorizationEntry({ credentials, rootInvocation: root }).toXDR("base64");
+}
+
 const build = (op, source = payer.publicKey()) =>
   new S.TransactionBuilder(new S.Account(source, "1"), { fee: "1000", networkPassphrase: network.passphrase }).addOperation(op).setTimeout(60).build();
 
@@ -24,6 +47,11 @@ before(async () => {
     relayer: payer.publicKey(),
     latest: async () => 100,
     read: async () => ({ signed_at: 1n, expires: 2n }),
+    approval: async (from, op) => approve(from, op),
+    sponsor: async ({ op, entry, find, save }) => {
+      if (!find()) { sponsored.push({ op, entry }); save("saved"); }
+      return { hash: "h", status: "success", value: 1 };
+    },
     prepare: async (from, op) => build(op, from).toXDR(),
     submit: async (tx) => (submitted = tx, { hash: tx.hash().toString("hex"), status: "success", value: 1 }),
   };
@@ -157,7 +185,78 @@ test("replayed events do not duplicate or reopen a payment", () => {
 });
 
 test("a token's error number is never read as ours", () => {
+  const token = network.tokens.USDC;
   const at = (origin, number) => explain(Object.assign(new Error(`Error(Contract, #${number})`), { origin, number }), contract).code;
-  assert.deepEqual([at(contract, 13), at(other, 13), at(contract, 10), at(other, 10)], ["bad-record", "no-trustline", "bad-proof", "low-balance"]);
+  assert.deepEqual([at(contract, 13), at(token, 13), at(contract, 10), at(token, 10), at(other, 13)], ["bad-record", "no-trustline", "bad-proof", "low-balance", "failed"]);
   assert.equal(explain(new Error("Error(Contract, #13)"), contract).code, "failed", "unknown origin must not be guessed");
+});
+
+test("a smart wallet approves exactly what was asked for", async () => {
+  dns.set("ready.test", [`v=loaf1 addr=${G}`]);
+  const r = await post("/payments", order({ from: wallet }));
+  assert.deepEqual([r.code, r.body.xdr, r.body.to], [200, undefined, G]);
+  const want = { contract, mode: "pay", from: wallet, domain: "ready.test", token: network.tokens.XLM, amount: "1.5", to: G };
+  assert.ok(assertApproval(r.body.approval, want));
+  for (const lie of [{ amount: "1.6" }, { domain: "evil.test" }, { token: network.tokens.USDC }, { mode: "hold" }, { from: other }, { contract: other }, { to: payer.publicKey() }])
+    assert.throws(() => assertApproval(r.body.approval, { ...want, ...lie }), /does not match/);
+  assert.equal(approvalPayload(r.body.approval, network.passphrase).length, 32);
+});
+
+test("the relayer pays for Loaf payments and nothing else", async () => {
+  dns.set("ready.test", [`v=loaf1 addr=${G}`]);
+  const sign = (a) => signApproval(a, S.nativeToScVal("signed"));
+  const { app: a, url: u } = await second({});
+  const send = (approval) => fetch(`${u}/transactions`, { method: "POST", body: JSON.stringify({ approval }) }).then((r) => r.json());
+  const hold = ops.hold(wallet, "empty.test", network.tokens.XLM, 5n, 99n);
+  const lies = [{ contract: other }, { moveToken: other }, { moveFn: "approve" }, { moveAmount: S.nativeToScVal(6n, { type: "i128" }) },
+    { moveTo: new S.Address(other).toScVal() }, { subs: (m) => [m, m] }, { subs: () => [] }];
+  for (const lie of lies) assert.equal((await send(sign(approve(wallet, hold, lie)))).error?.code, "bad-transaction", JSON.stringify(Object.keys(lie)));
+  assert.equal(readApproval(approve(wallet, hold, { borrow: true }), contract), null, "must not borrow the fee payer's approval");
+  assert.equal(readApproval(approve(payer.publicKey(), hold), contract), null);
+  assert.equal(readApproval("AAAA", contract), null);
+  assert.equal(sponsored.length, 0);
+  a.close();
+});
+
+test("one approval leads to one transaction, however often it is sent", async () => {
+  const { app: a, url: u } = await second({});
+  const send = (approval) => fetch(`${u}/transactions`, { method: "POST", body: JSON.stringify({ approval }) }).then((r) => r.json());
+  const raw = approve(wallet, ops.pay(wallet, "ready.test", network.tokens.XLM, 5n, []));
+  assert.equal((await send(raw)).error.code, "unsigned-transaction");
+  const signed = signApproval(raw, S.nativeToScVal("signed"));
+  sponsored.length = 0;
+  for (let i = 0; i < 3; i++) assert.equal((await send(signed)).status, "success");
+  assert.equal(sponsored.length, 1);
+  a.close();
+});
+
+test("fees covered per hour are capped, but a retry still gets its answer", async () => {
+  const { app: a, url: u } = await second({ perHour: 1 });
+  const send = (approval) => fetch(`${u}/transactions`, { method: "POST", body: JSON.stringify({ approval }) }).then((r) => r.status);
+  const one = () => signApproval(approve(wallet, ops.hold(wallet, "empty.test", network.tokens.XLM, 5n, 99n)), S.nativeToScVal("signed"));
+  const first = one();
+  assert.deepEqual([await send(first), await send(one()), await send(first)], [200, 429, 200]);
+  a.close();
+});
+
+async function second(limits) {
+  const app = createApp({ chain, store: createStore(":memory:"), keeper: { status: {} }, ops, network, contract, fetcher: dns.fetcher, limits });
+  await new Promise((r) => app.listen(0, "127.0.0.1", r));
+  return { app, url: `http://127.0.0.1:${app.address().port}` };
+}
+
+test("resending a payment that already went through reports success", async () => {
+  const c = createChain({ rpc: network.rpc, passphrase: network.passphrase, relayer: payer.secret() });
+  const late = { status: "ERROR", errorResult: { result: () => ({ switch: () => ({ name: "txBadSeq" }) }) } };
+  c.server.sendTransaction = async () => late;
+  const tx = build(ops.refund(payer.publicKey(), 1));
+  c.server.getTransaction = async () => ({ status: "SUCCESS" });
+  assert.equal((await c.submit(tx)).status, "success");
+  let asked = 0;
+  c.server.getTransaction = async () => ({ status: asked++ ? "SUCCESS" : "NOT_FOUND" });
+  assert.equal((await c.submit(tx)).status, "success", "settled between the two looks");
+  c.server.getTransaction = async () => ({ status: "NOT_FOUND" });
+  assert.match((await c.submit(tx)).error.message, /txBadSeq/);
+  c.server.getTransaction = async () => { throw new Error("down"); };
+  await assert.rejects(c.submit(tx), /down/, "without an answer it must not say the payment failed");
 });

@@ -1,7 +1,7 @@
 import { createServer } from "node:http";
 import * as S from "@stellar/stellar-sdk";
 import { buildProof, cleanDomain, DnsError, nameservers, paymentName, readRecord } from "../lib/dns.mjs";
-import { explain, formatAmount, parseAmount, readCall } from "../lib/loaf.mjs";
+import { explain, formatAmount, parseAmount, readApproval, readCall } from "../lib/loaf.mjs";
 
 class ApiError extends Error {
   constructor(status, code, message, extra) {
@@ -68,7 +68,7 @@ export function createApp({ chain, store, keeper, ops, network, contract, fetche
     try { return cleanDomain(text); } catch (e) { throw bad("bad-domain", e.message); }
   }
   function sender(text) {
-    if (typeof text !== "string" || !S.StrKey.isValidEd25519PublicKey(text)) throw bad("bad-sender", "The sending account must be a Stellar address that starts with G.");
+    if (typeof text !== "string" || !(S.StrKey.isValidEd25519PublicKey(text) || S.StrKey.isValidContract(text))) throw bad("bad-sender", "The sending account must be a Stellar address that starts with G or C.");
     return text;
   }
   function held(from, number) {
@@ -102,21 +102,53 @@ export function createApp({ chain, store, keeper, ops, network, contract, fetche
       op = ops.hold(from, domain, token, amount, BigInt(deadline));
     }
     try {
-      return { mode: b.mode, xdr: await chain.prepare(from, op), from, domain, token: b.token, amount: formatAmount(amount), to: state.address ?? null, deadline: deadline ?? null };
+      const signThis = from[0] === "C" ? { approval: await chain.approval(from, op) } : { xdr: await chain.prepare(from, op) };
+      return { mode: b.mode, ...signThis, from, domain, token: b.token, amount: formatAmount(amount), to: state.address ?? null, deadline: deadline ?? null };
     } catch (e) {
-      if (/timed out|fetch failed|ECONN|status code 5/i.test(e.message)) throw new ApiError(502, "stellar-down", "Stellar did not answer. Try again.");
-      const why = explain(e, contract);
-      throw new ApiError(409, why.code, why.message);
+      throw chainError(e);
     }
   }
 
+  function chainError(e) {
+    if (/timed out|fetch failed|ECONN|status code 5/i.test(e.message)) return new ApiError(502, "stellar-down", "Stellar did not answer. Try again.");
+    const why = explain(e, contract);
+    return new ApiError(409, why.code, why.message);
+  }
+
   async function submit(b) {
+    if (b.approval !== undefined) return submitApproval(b.approval);
     const call = typeof b.xdr === "string" && readCall(b.xdr, network.passphrase, contract);
     if (!call || !["pay", "hold"].includes(call.fn)) throw bad("bad-transaction", "Only Loaf payments can be sent here.");
     if (!call.tx.signatures.length) throw bad("unsigned-transaction", "The payment has not been signed.");
-    const r = await chain.submit(call.tx);
+    return report(await chain.submit(call.tx), call.fn);
+  }
+
+  /** The approval itself says what to pay, so nothing else in the request is believed. */
+  async function submitApproval(encoded) {
+    const a = typeof encoded === "string" && readApproval(encoded, contract);
+    if (!a || domainOf(a.domain) !== a.domain) throw bad("bad-transaction", "Only Loaf payments can be sent here.");
+    if (!a.signed) throw bad("unsigned-transaction", "The payment has not been signed.");
+    const now = Math.floor(Date.now() / 1000);
+    let op = null;
+    if (!store.sponsored(a.id)) {
+      if (store.sponsoredSince(now - 3600) >= perHour) throw new ApiError(429, "slow-down", "Loaf has covered too many fees this hour. Try again later.");
+      if (a.mode === "hold") op = ops.hold(a.from, a.domain, a.token, a.amount, a.deadline);
+      else {
+        const p = await proof(a.domain).catch((e) => { throw new ApiError(e.code === "unreachable" ? 502 : 409, e.code ?? "failed", e.message); });
+        op = ops.pay(a.from, a.domain, a.token, a.amount, p.links);
+      }
+    }
+    try {
+      const r = await chain.sponsor({ op, entry: a.entry, find: () => store.sponsored(a.id), save: (x) => store.saveSponsored(a.id, x, now) });
+      return report(r, a.mode);
+    } catch (e) {
+      throw e instanceof ApiError ? e : chainError(e);
+    }
+  }
+
+  function report(r, mode) {
     const out = { hash: r.hash, status: r.status, explorer: `${network.explorer}/tx/${r.hash}` };
-    if (r.status === "success") return { ...out, ...(call.fn === "hold" ? { number: r.value } : { to: r.value }) };
+    if (r.status === "success") return { ...out, ...(mode === "hold" ? { number: r.value } : { to: r.value }) };
     if (r.status === "unknown") return { ...out, message: "Stellar has not confirmed this yet. Send the same signed payment again to check; it cannot be charged twice." };
     const why = /txBadAuth/i.test(r.error.message) ? { code: "bad-signature", message: "The signature does not belong to the sending account." }
       : /txBadSeq|txTooLate/i.test(r.error.message) ? { code: "out-of-date", message: "This payment went out of date. Prepare it again." } : explain(r.error, contract);
@@ -155,7 +187,8 @@ export function createApp({ chain, store, keeper, ops, network, contract, fetche
     ["POST", /^\/payments\/([^/]+)\/([^/]+)\/(claim|refund)$/, (m) => settle(held(m[1], m[2]), m[3]), "relay"],
   ];
 
-  const perMinute = { lookup: 60, relay: 20, ...limits };
+  const { perHour = 120, ...buckets } = limits;
+  const perMinute = { lookup: 60, relay: 20, ...buckets };
   const seen = new Map();
   function limit(ip, bucket) {
     const slot = Math.floor(Date.now() / 60_000);
