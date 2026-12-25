@@ -48,7 +48,7 @@ export function GetPaid() {
       <section className="page">
         <div>
           <h1>Get paid by name</h1>
-          <p className="lead">Add one line to your domain. Anyone can then pay you by typing your website.</p>
+          <p className="lead">Prove the website is yours by adding one line to its DNS. Only someone who controls the domain can do that. Typing a name here changes nothing.</p>
           <form className="order" onSubmit={(e) => e.preventDefault()}>
             <label>Your website
               <input value={text} onChange={(e) => setText(e.target.value)} placeholder="yourshop.com" autoCapitalize="none" autoCorrect="off" spellCheck="false" inputMode="url" maxLength="253" />
@@ -66,7 +66,7 @@ export function GetPaid() {
                   {!signed && <p>{d.info.enableDnssec?.provider && `You use ${d.info.enableDnssec.provider}. `}{d.info.enableDnssec?.step} {d.info.enableDnssec?.url && <a href={d.info.enableDnssec.url} target="_blank" rel="noreferrer">Open their guide</a>}</p>}
                 </li>
                 <li className={s === "ready" ? "ok" : "todo"}>
-                  <b>{s === "ready" ? `Payments go to ${short(d.info.address)}` : "Add this TXT record"}</b>
+                  <b>{s === "ready" ? `Payments go to ${short(d.info.address)}` : `Prove you control ${d.name}: add this TXT record to its DNS`}</b>
                   {signed && !["ready", "no-record"].includes(s) && <p className="bad">{d.info.message}</p>}
                   {s === "ready" && isAddress(address) && address !== d.info.address && <p>To change it to {short(address)}, replace the record's value:</p>}
                   {(s !== "ready" || address !== d.info.address) && (isAddress(address)
@@ -80,7 +80,7 @@ export function GetPaid() {
             {note && <p className="bad" role="alert">{note}</p>}
           </form>
         </div>
-        <Loaf domain={d.name ?? text} tone={s === "ready" ? "ready" : s === "not-registered" ? "stop" : s ? "wait" : "plain"} status={d.loading ? "Checking…" : s === "ready" ? "Ready to be paid" : s === "not-registered" ? "Does not exist" : s === "unsigned" ? "DNSSEC is off" : s ? "Record missing" : "Type your website"} />
+        <Loaf domain={d.name ?? text} tone={s === "ready" ? "ready" : s === "not-registered" ? "stop" : s ? "wait" : "plain"} status={d.loading ? "Checking…" : s === "ready" ? "Ready to be paid" : s === "not-registered" ? "Does not exist" : s === "unsigned" ? "DNSSEC is off" : s ? "Not proven yet" : "Type your website"} />
       </section>
       {d.info && s !== "not-registered" && <Payments title={`Payments to ${d.name}`} empty="No payments to this website yet." data={data} />}
     </>
