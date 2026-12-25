@@ -3,7 +3,7 @@ import deployment from "../../deployments/testnet.json";
 import { api, short, txUrl, when } from "./api.js";
 import { ConnectButtons } from "./Account.jsx";
 import { Loaf } from "./Loaf.jsx";
-import { Payments, usePayments } from "./Payments.jsx";
+import { Link } from "./router.jsx";
 import { useDomain } from "./useDomain.js";
 import { PASSPHRASE, sign, useAccount } from "./wallet.js";
 
@@ -24,7 +24,6 @@ export function Pay() {
   const [done, setDone] = useState(null);
   const busy = useRef(false);
   const d = useDomain(text);
-  const mine = usePayments(account ? `/accounts/${account.address}/payments` : "/activity", done?.hash);
 
   const ready = d.info?.status === "ready";
   const gone = d.info?.status === "not-registered";
@@ -59,9 +58,9 @@ export function Pay() {
 
   return (
     <>
-      <section className="hero">
+      <section className="page">
         <div>
-          <h1>Pay a website.</h1>
+          <h1>Pay a website</h1>
           <p className="lead">Type its name. The money goes to the address its owner published, and nowhere else.</p>
           <form className="order" onSubmit={(e) => { e.preventDefault(); if (account && d.info && good && !gone) pay(); }}>
             <label>Website
@@ -97,7 +96,6 @@ export function Pay() {
         </div>
         <Loaf domain={d.name ?? text} tone={tone} status={status} cut={done?.status === "success"} />
       </section>
-      <Payments title={account ? "Your payments" : "Latest payments"} empty={account ? "Nothing sent from this account yet." : "No payments yet."} data={mine} />
     </>
   );
 }
@@ -108,11 +106,12 @@ function Receipt({ done, retry, busy }) {
   if (done.status === "unknown") return (
     <div className="note" role="status"><p><b>Not confirmed yet.</b> Checking again can't charge you twice.</p><button type="button" className="second" onClick={retry} disabled={busy}>Check again</button></div>
   );
-  const invite = `${sum} is waiting for ${done.domain}. Collect it before ${when(done.deadline ?? 0)}: ${location.origin}/get-paid?domain=${done.domain}`;
+  const invite = `${sum} is waiting for ${done.domain}. Collect it before ${when(done.deadline ?? 0)}: ${location.origin}/app/get-paid?domain=${done.domain}`;
   return (
     <div className="receipt" role="status">
       <p><b>{done.mode === "pay" ? `Paid ${sum} to ${done.domain}.` : `${sum} is waiting for ${done.domain}.`}</b>{done.mode === "hold" && ` It comes back to you after ${when(done.deadline)}.`}</p>
       <p><a href={txUrl(done.hash)} target="_blank" rel="noreferrer">See it on Stellar</a>
+        <Link to="/app/payments">Your payments</Link>
         {done.mode === "hold" && <button type="button" className="link" onClick={() => navigator.clipboard.writeText(invite).then(() => setCopied(true))}>{copied ? "Message copied" : "Copy a message for them"}</button>}</p>
     </div>
   );

@@ -24,7 +24,7 @@ export function Payments({ title, empty, data }) {
   useEffect(() => { const t = setInterval(() => setNow(Date.now() / 1000), 5000); return () => clearInterval(t); }, []);
   return (
     <section className="payments">
-      <h2>{title}</h2>
+      {title && <h2>{title}</h2>}
       {data.error && !data.list && <p className="bad" role="alert">{data.error}</p>}
       {!data.list && !data.error && <p className="muted">Loading…</p>}
       {data.list?.length === 0 && <p className="muted">{empty}</p>}

@@ -45,9 +45,9 @@ export function GetPaid() {
 
   return (
     <>
-      <section className="hero">
+      <section className="page">
         <div>
-          <h1>Get paid by name.</h1>
+          <h1>Get paid by name</h1>
           <p className="lead">Add one line to your domain. Anyone can then pay you by typing your website.</p>
           <form className="order" onSubmit={(e) => e.preventDefault()}>
             <label>Your website
