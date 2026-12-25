@@ -1,0 +1,12 @@
+{
+  "note": "Test contract that trusts a private test root, not the ICANN root. The domains are fake; the transactions are real.",
+  "contract": "CA2AEBH7VLEDAZ2VA2ILI7FERBHR6NNS2ETPZGZZB4K7RARCJLGTS4LX",
+  "ranAt": "2026-12-25T12:51:47.877Z",
+  "transactions": {
+    "hold": "4ebf26ac089531a6acec23183450b9e8f92e4fa04e3098d564789a223c4ea8ff",
+    "claim": "d9ba7ca4438040b8f5613683e192dc069a1b8ff4289a10678d5d2cf3854c274a",
+    "pay": "8e6bad405174bb2817a7c1779b6e249c9c29b0dc21caa9a07b5a5770bf853ffe",
+    "payEd25519": "043505ea0a7e44b8385e7670d9f6fc995f740548f4b101044d7f2a69bada5893",
+    "refund": "913589eb95d0d54992c991156145373cb08a258640553868aa07305f19c06025"
+  }
+}

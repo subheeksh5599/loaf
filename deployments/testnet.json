@@ -1,5 +1,6 @@
 {
   "network": "testnet",
   "contract": "CAPDJ2X5MDUBN7DJR4YQD37WCMIQS6WEYFZOIMIX6TWRIGUCDZGSJJ76",
-  "wasmSha256": "4dca5f77aa186c30c12f987b8c1d95b593e7702bf31add4d692bf94dffcf4ca8"
+  "wasmSha256": "4dca5f77aa186c30c12f987b8c1d95b593e7702bf31add4d692bf94dffcf4ca8",
+  "ledger": 6435600
 }
