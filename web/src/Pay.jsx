@@ -8,7 +8,7 @@ import { useDomain } from "./useDomain.js";
 import { PASSPHRASE, sign, useAccount } from "./wallet.js";
 
 const CONTRACT = import.meta.env.VITE_CONTRACT ?? deployment.contract;
-const WAITS = [[600, "10 minutes"], [86400, "1 day"], [604800, "7 days"], [2592000, "30 days"]];
+const WAITS = [[1800, "30 minutes"], [86400, "1 day"], [604800, "7 days"], [2588400, "30 days"]];
 const HELD = { "no-record": "Not on Loaf yet", unsigned: "Not on Loaf yet" };
 const STEPS = { prepare: "Preparing…", sign: "Waiting for your signature…", send: "Sending…" };
 
@@ -22,14 +22,22 @@ export function Pay() {
   const [step, setStep] = useState(null);
   const [error, setError] = useState(null);
   const [done, setDone] = useState(null);
+  const [checked, setChecked] = useState(null);
   const busy = useRef(false);
   const d = useDomain(text);
 
   const ready = d.info?.status === "ready";
   const gone = d.info?.status === "not-registered";
+  const changed = d.info?.status === "changed";
+  const ends = d.info?.registrationEnds;
+  const warnings = [...(d.info?.warnings ?? [])];
+  if (d.info && !ready && !gone && ends && ends < Date.now() / 1000 + wait) warnings.push({ code: "expires", message: `This website's registration runs out on ${when(ends)}. If the owner does not renew it, someone else could get it and your money.` });
+  // Ticking the box covers these warnings for this name, not the next one.
+  const seen = `${d.name}:${warnings.map((w) => w.code)}`;
+  const blocked = warnings.length > 0 && checked !== seen;
   const good = /^\d{1,12}(\.\d{1,7})?$/.test(amount) && Number(amount) > 0;
-  const tone = !d.info ? "plain" : ready ? "ready" : gone ? "stop" : "wait";
-  const status = d.loading ? "Checking…" : d.error ? "Could not check" : !d.info ? "Type a website" : ready ? `Pays ${short(d.info.address)}` : gone ? "Does not exist" : HELD[d.info.status] ?? "Record needs fixing";
+  const tone = !d.info ? "plain" : warnings.length ? "stop" : ready ? "ready" : gone || changed ? "stop" : "wait";
+  const status = d.loading ? "Checking…" : d.error ? "Could not check" : !d.info ? "Type a website" : ready ? `Pays ${short(d.info.address)}` : gone ? "Does not exist" : changed ? "Address just changed" : HELD[d.info.status] ?? "Record needs fixing";
 
   async function send(signed, order) {
     setStep("send");
@@ -49,9 +57,9 @@ export function Pay() {
   const pay = () => run(async () => {
     setDone(null);
     setStep("prepare");
-    const order = { mode: ready ? "pay" : "hold", from: account.address, domain: d.name, token, amount };
+    const order = { mode: ready ? "pay" : "hold", from: account.address, domain: d.name, token, amount, confirm: warnings.length > 0 };
     const [{ assertPayment, NETWORKS }, p] = await Promise.all([import("../../lib/loaf.mjs"), api("/payments", { ...order, ...(!ready && { waitSeconds: wait }) })]);
-    const tx = assertPayment(p.xdr, { ...order, passphrase: PASSPHRASE, contract: CONTRACT, token: NETWORKS.testnet.tokens[token] });
+    const tx = assertPayment(p.xdr, { ...order, passphrase: PASSPHRASE, contract: CONTRACT, token: NETWORKS.testnet.tokens[token], to: d.info.address });
     setStep("sign");
     await send(await sign(tx), { ...order, to: p.to, deadline: p.deadline });
   });
@@ -62,7 +70,7 @@ export function Pay() {
         <div>
           <h1>Pay a website</h1>
           <p className="lead">Type its name. The money goes to the address its owner published, and nowhere else.</p>
-          <form className="order" onSubmit={(e) => { e.preventDefault(); if (account && d.info && good && !gone) pay(); }}>
+          <form className="order" onSubmit={(e) => { e.preventDefault(); if (account && d.info && good && !gone && !blocked) pay(); }}>
             <label>Website
               <input value={text} onChange={(e) => { setText(e.target.value); setDone(null); setError(null); }} placeholder="yourshop.com" autoCapitalize="none" autoCorrect="off" spellCheck="false" inputMode="url" maxLength="253" />
             </label>
@@ -76,17 +84,26 @@ export function Pay() {
             </div>
             {d.info && !ready && !gone && (
               <div className="note">
-                <p><b>{d.name} can't be paid directly yet.</b> Your money can wait for them. If they don't collect it, it comes back to you.</p>
+                {changed
+                  ? <p><b>{d.name} just changed its payment address.</b> Paying it directly is paused until at least {when(d.info.readyAt)}, in case the website was stolen. It was {short(d.info.previousAddress) || "another address"}, now it is {short(d.info.address)}. Your money can wait instead, and you can take it back.</p>
+                  : <p><b>{d.name} can't be paid directly yet.</b> Your money can wait for them. You can take it back any time before they collect it, and it returns by itself if they don't.</p>}
                 <label>Wait for
                   <select value={wait} onChange={(e) => setWait(Number(e.target.value))}>{WAITS.map(([v, l]) => <option key={v} value={v}>{l}</option>)}</select>
                 </label>
+              </div>
+            )}
+            {ready && d.info.firstTime && !warnings.length && <p className="muted">Nobody has paid {d.name} through Loaf before. Its record is signed and valid.</p>}
+            {warnings.length > 0 && !gone && (
+              <div className="refused" role="alert">
+                {warnings.map((w) => <p key={w.code}><b>{w.message}</b>{w.similarTo && <button type="button" className="link" onClick={() => setText(w.similarTo)}>Go to {w.similarTo}</button>}</p>)}
+                <label className="tick"><input type="checkbox" checked={!blocked} onChange={(e) => setChecked(e.target.checked ? seen : null)} />I checked, {d.name} is right</label>
               </div>
             )}
             {gone && <p className="bad" role="alert">{d.info.message} Check the spelling.</p>}
             {d.error && <p className="bad" role="alert">{d.error.message} <button type="button" className="link" onClick={d.again}>Check again</button></p>}
             {!good && <p className="bad" role="alert">Enter an amount above zero.</p>}
             {account ? (
-              <button className="main" disabled={!!step || !d.info || !good || gone}>
+              <button className="main" disabled={!!step || !d.info || !good || gone || blocked}>
                 {STEPS[step] ?? (!d.info ? "Type a website to pay" : gone ? "This website does not exist" : `${ready ? "Pay" : "Leave"} ${amount} ${token} ${ready ? "to" : "for"} ${d.name}`)}
               </button>
             ) : <ConnectButtons />}

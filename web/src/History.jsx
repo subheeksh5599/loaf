@@ -16,7 +16,7 @@ export function History() {
         <button aria-pressed={all} onClick={() => setAll(true)}>Everyone's</button>
       </div>
       {all ? <Payments empty="No payments yet." data={latest} />
-        : account ? <Payments empty="Nothing sent from this account yet." data={mine} />
+        : account ? <Payments empty="Nothing sent from this account yet." data={mine} mine />
           : <div className="narrow"><p>Connect to see what you sent.</p><ConnectButtons /></div>}
     </div>
   );

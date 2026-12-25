@@ -23,8 +23,9 @@ export function Landing() {
   const d = useDomain(text);
   const s = d.info?.status;
   const latest = usePayments("/activity");
-  const tone = s === "ready" ? "ready" : s === "not-registered" ? "stop" : s ? "wait" : "plain";
-  const status = d.loading ? "Checking…" : d.error ? "Could not check" : s === "ready" ? `Pays ${short(d.info.address)}` : s === "not-registered" ? "Does not exist" : s ? "Your money can wait for them" : "Type a website";
+  const risky = d.info?.warnings?.[0];
+  const tone = risky || s === "changed" ? "stop" : s === "ready" ? "ready" : s === "not-registered" ? "stop" : s ? "wait" : "plain";
+  const status = d.loading ? "Checking…" : d.error ? "Could not check" : risky?.similarTo ? `Not ${risky.similarTo}` : risky ? "Check this one twice" : s === "changed" ? "Address just changed" : s === "ready" ? `Pays ${short(d.info.address)}` : s === "not-registered" ? "Does not exist" : s ? "Your money can wait for them" : "Type a website";
   return (
     <div className="landing">
       <header><Link to="/" className="brand">Loaf</Link><Link to="/app" className="button">Open the app</Link></header>
@@ -53,7 +54,7 @@ export function Landing() {
         <Rise className="split flip">
           <div>
             <h2>They haven't joined? The money waits.</h2>
-            <p>Leave it for up to 30 days. When the owner adds their address, it is sent to them. If they never do, it comes back to you.</p>
+            <p>Leave it for up to 30 days. When the owner adds their address, it is sent to them. You can take it back until then, and it returns by itself if they never do.</p>
             <Link to="/app" className="button">Send a payment</Link>
           </div>
           <Shot name="pay" alt="Leaving money for a website that has not joined Loaf yet" />

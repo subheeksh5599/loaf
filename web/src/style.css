@@ -44,6 +44,9 @@ body { margin: 0; }
 .receipt p, .refused p { display: flex; flex-wrap: wrap; gap: 4px 18px; }
 :where(#root) fieldset { border: 0; padding: 0; margin: 0; display: grid; gap: 8px; max-height: 200px; overflow: auto; }
 :where(#root) legend { font-weight: 600; font-size: 15px; padding: 0 0 6px; }
+.tick { display: flex; align-items: center; gap: 10px; cursor: pointer; }
+.tick input { width: 22px; height: 22px; flex: none; accent-color: var(--ink); }
+.acts { display: grid; gap: 6px; justify-items: start; }
 .edited { border-color: var(--red); background: #fff5f4; }
 .checks { list-style: none; margin: 0; padding: 0; display: grid; gap: 16px; }
 .checks li { padding-left: 34px; position: relative; display: grid; gap: 8px; min-width: 0; }
