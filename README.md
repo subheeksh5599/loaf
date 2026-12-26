@@ -9,7 +9,7 @@
 ![Network](https://img.shields.io/badge/network-Stellar%20testnet-22170f)
 [![License: MIT](https://img.shields.io/badge/license-MIT-ffd95a)](LICENSE)
 
-[![Watch the demo](https://img.shields.io/badge/watch-the%20demo%201%3A38-ffd95a)](https://loafpay.vercel.app/demo.mp4)
+[![Watch the demo](https://img.shields.io/badge/watch-the%20demo%201%3A38-ffd95a)](https://youtu.be/6eboJjsPm7s)
 [![Open the app](https://img.shields.io/badge/open-loafpay.vercel.app-a34a14)](https://loafpay.vercel.app)
 [![Steal a shop](https://img.shields.io/badge/try-steal%20a%20shop-a8201a)](https://loafpay.vercel.app/app/steal)
 [![API](https://img.shields.io/badge/docs-API-22170f)](docs/API.md)
@@ -24,9 +24,9 @@ the name you typed  =  the domain that signed the record  =  the address that ge
 
 ## Demo
 
-[![Watch the demo: a stolen shop is refused payment](web/public/shots/film.jpg)](https://loafpay.vercel.app/demo.mp4)
+[![Watch the demo: a stolen shop is refused payment](web/public/shots/film.jpg)](https://youtu.be/6eboJjsPm7s)
 
-98 seconds, recorded on the live site as timed captures. The voice is synthetic. The stolen shop is a practice one, because we can't break into a real domain.
+[Watch it on YouTube](https://youtu.be/6eboJjsPm7s). 98 seconds, recorded on the live site as timed captures. The voice is synthetic. The stolen shop is a practice one, because we can't break into a real domain.
 
 ## Try it in three minutes
 
