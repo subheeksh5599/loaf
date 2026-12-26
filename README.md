@@ -144,7 +144,7 @@ Compare `received` with your price before shipping, because the customer can cha
 
 Another contract needs one function, `resolve`. It returns an address only if that address has settled and its signatures are still valid.
 
-[`contracts/split`](contracts/split/src/lib.rs) is a working example. It splits one payment between several websites, and pays nobody if one of them can't be paid. It ran on testnet against Loaf: [transaction](https://stellar.expert/explorer/testnet/tx/33fc51346b5a294c063b19d212d39e07def1cce6d9a243a5094226cf1b38ecc3).
+[`contracts/split`](contracts/split/src/lib.rs) is a working example. It splits one payment between several websites, and pays nobody if one of them can't be paid. It ran on testnet against Loaf: [transaction](https://stellar.expert/explorer/testnet/tx/5dd2b9a3b27e3314a8c07bc912a47fd72bb7807c40e8c8afee1cdf636639f141).
 
 ## Architecture
 
@@ -199,7 +199,7 @@ The server fetches proofs, prepares transactions, and pays the fees for collecti
 ## Things that were harder than they looked
 
 - **RSA on Soroban.** The DNS root signs with RSA, and Soroban has no RSA function. [`rsa.rs`](contracts/loaf/src/rsa.rs) does it in 138 lines, small enough to leave room for the rest of the chain.
-- **Two customers at once.** Some DNS providers sign again on every request. An early version refused a customer whose proof was a few seconds older than the previous customer's. Now an older signature is fine for the same address and useless for a different one: [the case on testnet](https://stellar.expert/explorer/testnet/tx/4e3a6a42c4d9a2f6e3f36a8a79774374d4bef6df29684cd86da6495e44fdfb6f).
+- **Two customers at once.** Some DNS providers sign again on every request. An early version refused a customer whose proof was a few seconds older than the previous customer's. Now an older signature is fine for the same address and useless for a different one: [the case on testnet](https://stellar.expert/explorer/testnet/tx/893a7028ca816d3bb8b6b6ce0bb191750d61ca82a1fab279cdd1bd712e6baffa).
 - **Rent.** Keeping a contract alive on Stellar costs money, and one unlucky payer could have been charged for all of it. The server pays it now.
 - **A resent transaction.** Stellar can answer "try again" for a payment that already went through. The server looks it up first, so nobody pays twice.
 
@@ -238,7 +238,9 @@ stellar contract build
 node scripts/e2e.mjs
 ```
 
-Server settings are in [`.env.example`](.env.example).
+The last command uses its own contract and a private test DNS. It takes a few minutes.
+
+To run the server, copy [`.env.example`](.env.example) to `.env`, set `RELAYER_SECRET` to a funded testnet key, and use `npm start`. For the steal-a-shop page, run `node scripts/demo-setup.mjs` first and set `DEMO_KEYS=.demo-keys.json`. A systemd service is in [`deploy/`](deploy/loaf.service).
 
 ## Tests
 
@@ -249,7 +251,7 @@ Server settings are in [`.env.example`](.env.example).
 | Server and shared code | 32 |
 | **Total** | **60** |
 
-`scripts/e2e.mjs` is separate, because it sends real testnet transactions. Its last run is in [`e2e-test-root.json`](deployments/e2e-test-root.json): [an order](https://stellar.expert/explorer/testnet/tx/ab418753298086307a948eda71626114a8dab5c2e2a4f8e98358c1ec2549a2a3), [USDC](https://stellar.expert/explorer/testnet/tx/d918c8a324baaa79df1f1807bc3f2c7caab2e3d0929b370545726a1879e1c7d0), [a person at a domain](https://stellar.expert/explorer/testnet/tx/ee20374a2e319c91e34149433438bc0dfd0f7eb46ac6a56d2f64fe4e80f4134d), [a passkey wallet](https://stellar.expert/explorer/testnet/tx/543299b72f79bbd52ff5156c658a00836299da28ef1845356a445a115b3b0663), [a stolen shop](https://stellar.expert/explorer/testnet/tx/0865cc0b4ed51e0072cdaee60e77ed2e5be6a1450816fdc88a9ad22a55d97cd5), [its owner paid after recovering it](https://stellar.expert/explorer/testnet/tx/7d6d1b30399d65b8715d91dae02d5e12bec4892f8669dc69c53b92c196d89b38), [waiting money collected](https://stellar.expert/explorer/testnet/tx/60201eaa730633bd142127f33ae08cf54593d7c055f2bd799266a1e7a5e552bf) and [returned](https://stellar.expert/explorer/testnet/tx/9f9c9a4cf61dcb7ae902e6409d0976ab56a7ccc22ce816ee315fe9f5a3b96114).
+`scripts/e2e.mjs` is separate, because it sends real testnet transactions. Its last run is in [`e2e-test-root.json`](deployments/e2e-test-root.json): [an order](https://stellar.expert/explorer/testnet/tx/78e37c01d9892b90495e43c925a3e43aadd55176a88a5bc1a5cbf26e0b4919ae), [USDC](https://stellar.expert/explorer/testnet/tx/b691f3c39c3a231de22706c29329d9f2654310b06c3de21848806b195989b661), [a person at a domain](https://stellar.expert/explorer/testnet/tx/c215802dadcb366fdf4a1a502a13860bcc47b00fd0bacff6a8948a33b94a5b89), [a passkey wallet](https://stellar.expert/explorer/testnet/tx/56bbf1b5ef18618f9bd69bcb5238aa916a22711209052884ad2557a0db587f28), [a stolen shop](https://stellar.expert/explorer/testnet/tx/a43042c1fd69c063620a5fad6dd4488c963cb4ce44f2844fa5d1bb6593f49a52), [its owner paid after recovering it](https://stellar.expert/explorer/testnet/tx/a0f9f6186baf432010ed092677489d585e0c7f49869d917b19e9a3542c06f8b4), [waiting money collected](https://stellar.expert/explorer/testnet/tx/5caad73250d162aa0b624aab9f96a79e0760b3091ff5bf7a1ec44ec79e0201c8) and [returned](https://stellar.expert/explorer/testnet/tx/14c91a492bd523ff80539f8ede316fab35908fe21bf5b586c23fbcf2cc388d44).
 
 ## Project layout
 
@@ -262,6 +264,7 @@ server/                API, background collector, lookalike and registration che
 demo/                  practice DNS and the steal-a-shop page's backend
 web/                   website
 scripts/               deploy and testnet runs
+deploy/                systemd service
 deployments/           addresses and recorded runs
 docs/API.md            HTTP API
 ```

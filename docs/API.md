@@ -32,6 +32,7 @@ The steps are the same, but `POST /payments` returns `approval` instead of `xdr`
 | `no-record` | Signed, but no payment record | |
 | `unsigned` | DNSSEC is off. Never paid directly | `enableDnssec: { provider, step, url }` |
 | `not-registered` | The domain does not exist. Cannot be paid or held for | |
+| `stale-record` | DNS is still serving an older record than the one the contract has seen. Try again in a few minutes | |
 | `ambiguous-record`, `bad-record`, `wildcard`, `algorithm`, `expired`, `bad-proof` | The record cannot be used | |
 
 `warnings` lists reasons to look twice (`lookalike`, `special-letters`, `new-domain`, `expires`), each with a `message`. `registrationEnds` is the registry's expiry date, or null: some endings, such as `.io` and `.co`, do not publish one.
@@ -68,7 +69,7 @@ A link fills in the payment page: `/app?to=shop.com&amount=5&token=USDC&order=A-
 { "mode": "hold", "from": "G...", "domain": "shop.com", "token": "XLM", "amount": "1.5", "waitSeconds": 604800 }
 ```
 
-`token` is `XLM` or `USDC`. `waitSeconds` is for `hold` only, from `settleSeconds` + 600 up to 2591400 (just under 30 days). If the domain has warnings the answer is 409 `confirm` with the `warnings`; ask the payer, then send `"confirm": true`. `from` is a `G...` account or a `C...` smart wallet. Returns `{ mode, xdr or approval, from, domain, token, amount, to, deadline }`.
+`token` is `XLM` or `USDC`. `waitSeconds` is for `hold` only, from `settleSeconds` + 600 up to 2591400 (just under 30 days). If the domain has warnings the answer is 409 `confirm` with the `warnings`; ask the payer, then send `"confirm": true`. `from` is a `G...` account or a `C...` smart wallet. Returns `{ mode, xdr or approval, from, domain, token, amount, to, deadline, order }`.
 
 `POST /transactions` with `{ "xdr": "<signed>" }` or `{ "approval": "<signed>" }` returns `{ hash, status, explorer }`, where status is `success` or `unknown`, plus `to` for a payment or `number` for a hold.
 
@@ -94,9 +95,15 @@ While a payment waits, `release` says who can collect it and from when: `{ to, r
 
 `POST /payments/:from/:number/cancel` returns an `xdr` or `approval` for the sender to sign, then `POST /transactions` sends it. Check it first with `assertCancel`. It works until the money is collected.
 
-Both happen by themselves: the server checks waiting domains (every minute at first, up to every 16 minutes for quiet ones) and refunds after the deadline.
+Collecting and refunding happen by themselves: the server checks waiting domains (every minute at first, up to every 16 minutes for quiet ones) and refunds after the deadline.
 
-To do it immediately: `POST /payments/:from/:number/claim` or `/refund`. No signature is needed, because the contract decides where the money goes.
+To do it immediately: `POST /payments/:from/:number/claim` or `/refund`. No signature is needed, because the contract decides where the money goes. A claim made too early returns `status: "settling"` with `readyAt`.
+
+## Practice shops
+
+Only when the server has `DEMO_KEYS`. These use a separate contract and a practice DNS, never the public one.
+
+`POST /demo/shops` lends a shop for 6 minutes: `{ id, shop, owner, thief, contract, price, settleSeconds, until }`. `POST /demo/shops/:id/steal`, `/pay` and `/restore` each send a real testnet transaction. A payment the contract blocks returns `{ paid: false, refused: "changed", message }`.
 
 ## Other
 
@@ -106,6 +113,6 @@ To do it immediately: `POST /payments/:from/:number/claim` or `/refund`. No sign
 
 `{ "error": { "code": "low-balance", "message": "There is not enough money in the sending account." } }`
 
-`message` is written to be shown. 400 bad input, 404 not found, 409 cannot be done now, 429 slow down, 502 DNS or Stellar did not answer. A 409 about a domain also includes the `domain` object.
+`message` is written to be shown. 400 bad input, 404 not found, 409 cannot be done now, 413 too large, 429 slow down, 502 DNS or Stellar did not answer. A 409 about a domain also includes the `domain` object.
 
 Limits per minute and address: 60 lookups or prepared payments, 20 submissions, claims or refunds. Loaf covers fees for at most 120 smart wallet payments an hour. Browser access needs the site listed in `ALLOWED_ORIGINS`.
