@@ -61,7 +61,7 @@ export function createDemo({ chain, contract, dns, owner, thief, token, explorer
     const free = [...shops].find(([, s]) => s.state === "ready" && !(s.lease && s.until > now) && !s.stolen);
     if (!free) {
       const next = Math.min(...[...shops.values()].map((s) => (s.lease ? s.until : s.readyAt ?? now + delay)));
-      throw refuse(`Every practice shop is in use. The next one is free in about ${Math.max(1, Math.ceil((next - now) / 60))} minutes.`);
+      throw refuse(`No practice shop is ready right now. The next one is ready in about ${Math.max(1, Math.ceil((next - now) / 60))} min.`);
     }
     const [name, s] = free;
     Object.assign(s, { lease: randomBytes(12).toString("hex"), until: now + LEASE });

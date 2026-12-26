@@ -241,7 +241,7 @@ console.log("paid shop.test 1.25 XLM directly", paid.sent.hash);
   const demo = createDemo({ chain: createChain({ rpc: network.rpc, passphrase: network.passphrase, relayer: customer.secret() }), contract, dns, owner: shop.publicKey(), thief: shop2.publicKey(), token: network.tokens.XLM, explorer: network.explorer, store, delay, size: 1 });
   await until("a practice shop", async () => { await demo.tend(); return [...demo.shops.values()][0].state === "ready"; }, 200);
   const s = demo.lease();
-  assert.throws(() => demo.lease(), /in use/);
+  assert.throws(() => demo.lease(), /No practice shop is ready/);
   const stolen = await demo.act(s.id, "steal");
   assert.deepEqual([stolen.address, stolen.settled], [shop2.publicKey(), false]);
   const thiefHad = await xlm(shop2);
