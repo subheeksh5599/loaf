@@ -9,3 +9,5 @@ node_modules
 .env*
 *.db*
 .git
+demo
+.demo-keys.json

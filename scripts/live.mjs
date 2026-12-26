@@ -50,7 +50,7 @@ for (const d of process.argv.slice(2)) {
   console.log(JSON.stringify(out.domains.at(-1)));
 }
 const soon = BigInt(Math.floor(Date.now() / 1000) + 1800);
-const held = await send(op("hold", addr(key.publicKey()), bytes(toWire("dorahacks.io")), addr(XLM), S.nativeToScVal(50_000_000n, { type: "i128" }), S.nativeToScVal(soon, { type: "u64" })));
+const held = await send(op("hold", addr(key.publicKey()), bytes(toWire("dorahacks.io")), addr(XLM), S.nativeToScVal(50_000_000n, { type: "i128" }), S.nativeToScVal(soon, { type: "u64" }), bytes(new Uint8Array())));
 out.payments.hold = held.hash;
 console.log("held 5 XLM, number", held.value, held.hash);
 const refund = op("refund", addr(key.publicKey()), S.nativeToScVal(held.value, { type: "u32" }));

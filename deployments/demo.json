@@ -1,0 +1,7 @@
+{
+  "note": "Practice contract for the steal-this-shop page. Same code as the public one, but it trusts a practice DNS root, so its shops are not real websites.",
+  "contract": "CDK2KRRJNJB4VWXKDVLHRIZCNOMLOFI2TD6QDIB7PVWMVINYGYETI44A",
+  "owner": "GDFKIEBAO3OS36E4SPG3QNXJXG7D2TKGBWHEFASGLRJ3YWRZYWVXQCC6",
+  "thief": "GAMBS3NN2PYPTPKN5W7KOGR5PIC6UFEHCPVCW66B6IWNIFYLWAWDWIP4",
+  "settleSeconds": 600
+}
