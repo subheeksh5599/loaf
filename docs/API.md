@@ -40,7 +40,25 @@ Every status except `ready` has a `message` to show. `recordName` is always pres
 
 If DNS cannot be read the answer is HTTP 502 `dns-down`, never `unsigned`.
 
+A name can be a website (`shop.com`) or a person at one (`alice@shop.com`, whose record sits at `alice._loaf.shop.com`). Everything below takes either.
+
+`ready` also returns `settled` and, once the address is on record, `readyAt`.
+
 `GET /domains/:name/payments` lists payments to a domain, newest first.
+
+`GET /domains/:name/verify/:address` answers whether a website really publishes an address: `{ match, safe, status, settled, warnings }`. `safe` is true only if it matches, can be paid now, has settled and has no warnings.
+
+`POST /domains/:name/announce` puts a new address on record, which starts its settling time. The owner's page calls it. It needs no signature, because the contract reads the address from DNS.
+
+`GET /unclaimed` lists websites with money waiting: `{ domains: [{ domain, waiting, payments, nextReturn }] }`.
+
+## Orders
+
+Add `"order": "A-1042"` to `POST /payments` (up to 64 letters, numbers, spaces and `. _ # : + -`), and pass the same `order` to `assertPayment` or `assertApproval`. The payer signs it and the contract stores it.
+
+`GET /domains/:name/orders/:order` returns `{ received, waiting, payments }`, with totals per currency. The payer chooses the amount, so compare `received` with your price before you ship. `waiting` money is not yours yet.
+
+A link fills in the payment page: `/app?to=shop.com&amount=5&token=USDC&order=A-1042`. `button.js` makes the same link as a button from `data-to`, `data-amount`, `data-token`, `data-order` and `data-label`.
 
 ## Payments
 
@@ -61,7 +79,7 @@ A payment looks like this:
 ```json
 { "kind": "held", "domain": "shop.com", "from": "G...", "number": 1, "token": "XLM", "amount": "1.5",
   "status": "waiting", "to": null, "deadline": 1798205600, "createdAt": 1798202000, "createdTx": "...",
-  "settledAt": null, "settledTx": null, "problem": null }
+  "settledAt": null, "settledTx": null, "problem": null, "order": "A-1042", "release": null }
 ```
 
 `status` is `paid`, `waiting`, `claimed` or `refunded`. `problem` explains why an automatic delivery has not worked yet.
