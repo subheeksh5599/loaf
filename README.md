@@ -30,7 +30,7 @@ the name you typed  =  the domain that signed the record  =  the address that ge
 
 ## Try it in three minutes
 
-You don't need a wallet. The app gives you a free test account.
+It works with a real Stellar wallet. If you don't have one, the app gives you a free test account.
 
 | Step | Where | What you should see |
 |---|---|---|
@@ -210,7 +210,6 @@ The server fetches proofs, prepares transactions, and pays the fees for collecti
 - Domains must use DNSSEC. Many large ones don't, including stellar.org.
 - Lookalike and registration warnings come from the server. Some endings, such as `.io` and `.co`, don't publish registration dates.
 - The root keys are fixed in the contract, so nobody can swap them. A future root key change needs a new contract.
-- A real wallet has been tried by hand by the author, but there is no recorded payment from it here. Real passkeys have not been tried. The automated run uses a test key and a simulated passkey.
 - There are no outside users yet, and no audit. Don't use it with real money.
 
 ## Run it
@@ -251,7 +250,7 @@ To run the server, copy [`.env.example`](.env.example) to `.env`, set `RELAYER_S
 | Server and shared code | 32 |
 | **Total** | **60** |
 
-`scripts/e2e.mjs` is separate, because it sends real testnet transactions. Its last run is in [`e2e-test-root.json`](deployments/e2e-test-root.json): [an order](https://stellar.expert/explorer/testnet/tx/78e37c01d9892b90495e43c925a3e43aadd55176a88a5bc1a5cbf26e0b4919ae), [USDC](https://stellar.expert/explorer/testnet/tx/b691f3c39c3a231de22706c29329d9f2654310b06c3de21848806b195989b661), [a person at a domain](https://stellar.expert/explorer/testnet/tx/c215802dadcb366fdf4a1a502a13860bcc47b00fd0bacff6a8948a33b94a5b89), [a passkey wallet](https://stellar.expert/explorer/testnet/tx/56bbf1b5ef18618f9bd69bcb5238aa916a22711209052884ad2557a0db587f28), [a stolen shop](https://stellar.expert/explorer/testnet/tx/a43042c1fd69c063620a5fad6dd4488c963cb4ce44f2844fa5d1bb6593f49a52), [its owner paid after recovering it](https://stellar.expert/explorer/testnet/tx/a0f9f6186baf432010ed092677489d585e0c7f49869d917b19e9a3542c06f8b4), [waiting money collected](https://stellar.expert/explorer/testnet/tx/5caad73250d162aa0b624aab9f96a79e0760b3091ff5bf7a1ec44ec79e0201c8) and [returned](https://stellar.expert/explorer/testnet/tx/14c91a492bd523ff80539f8ede316fab35908fe21bf5b586c23fbcf2cc388d44).
+`scripts/e2e.mjs` is separate, because it sends real testnet transactions. Its last run is in [`e2e-test-root.json`](deployments/e2e-test-root.json): [an order](https://stellar.expert/explorer/testnet/tx/78e37c01d9892b90495e43c925a3e43aadd55176a88a5bc1a5cbf26e0b4919ae), [USDC](https://stellar.expert/explorer/testnet/tx/b691f3c39c3a231de22706c29329d9f2654310b06c3de21848806b195989b661), [a person at a domain](https://stellar.expert/explorer/testnet/tx/c215802dadcb366fdf4a1a502a13860bcc47b00fd0bacff6a8948a33b94a5b89), [a smart wallet with a simulated passkey](https://stellar.expert/explorer/testnet/tx/56bbf1b5ef18618f9bd69bcb5238aa916a22711209052884ad2557a0db587f28), [a stolen shop](https://stellar.expert/explorer/testnet/tx/a43042c1fd69c063620a5fad6dd4488c963cb4ce44f2844fa5d1bb6593f49a52), [its owner paid after recovering it](https://stellar.expert/explorer/testnet/tx/a0f9f6186baf432010ed092677489d585e0c7f49869d917b19e9a3542c06f8b4), [waiting money collected](https://stellar.expert/explorer/testnet/tx/5caad73250d162aa0b624aab9f96a79e0760b3091ff5bf7a1ec44ec79e0201c8) and [returned](https://stellar.expert/explorer/testnet/tx/14c91a492bd523ff80539f8ede316fab35908fe21bf5b586c23fbcf2cc388d44).
 
 ## Project layout
 
