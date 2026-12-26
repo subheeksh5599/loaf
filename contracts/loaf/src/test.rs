@@ -243,13 +243,13 @@ impl T {
         self.env.ledger().set_timestamp(time);
     }
     fn hold(&self, deadline: u64) -> u32 {
-        self.c().hold(&self.payer, &self.domain, &self.token, &100, &deadline)
+        self.c().hold(&self.payer, &self.domain, &self.token, &100, &deadline, &Bytes::new(&self.env))
     }
     fn announce(&self, dns: &Dns) -> Record {
         self.c().announce(&self.domain, &dns.links(&self.env))
     }
     fn pay_to(&self, to: &Address, links: &Vec<Link>) -> Result<Address, Option<Error>> {
-        match self.c().try_pay(&self.payer, &self.domain, &self.token, &100, to, links) {
+        match self.c().try_pay(&self.payer, &self.domain, &self.token, &100, to, &Bytes::new(&self.env), links) {
             Ok(Ok(())) => Ok(to.clone()),
             other => Err(refusal(other)),
         }
@@ -328,17 +328,18 @@ fn payer_must_sign_the_domain_token_amount_and_address() {
     let links = dns.links(&t.env);
     let to = Address::from_str(&t.env, C);
     let stranger = Address::generate(&t.env);
-    let attempt = |signed: i128, sent: i128, approved: &Address| {
+    let attempt = |signed: i128, sent: i128, approved: &Address, order: &[u8]| {
         let transfer = MockAuthInvoke { contract: &t.token, fn_name: "transfer", args: (&t.payer, &to, signed).into_val(&t.env), sub_invokes: &[] };
         t.env.mock_auths(&[MockAuth {
             address: &t.payer,
-            invoke: &MockAuthInvoke { contract: &t.id, fn_name: "pay", args: (&t.domain, &t.token, signed, approved).into_val(&t.env), sub_invokes: &[transfer] },
+            invoke: &MockAuthInvoke { contract: &t.id, fn_name: "pay", args: (&t.domain, &t.token, signed, approved, Bytes::from_slice(&t.env, order)).into_val(&t.env), sub_invokes: &[transfer] },
         }]);
-        t.c().try_pay(&t.payer, &t.domain, &t.token, &sent, &to, &links).is_ok()
+        t.c().try_pay(&t.payer, &t.domain, &t.token, &sent, &to, &Bytes::from_slice(&t.env, b"A-1042"), &links).is_ok()
     };
-    assert!(!attempt(100, 101, &to));
-    assert!(!attempt(100, 100, &stranger));
-    assert!(attempt(100, 100, &to));
+    assert!(!attempt(100, 101, &to, b"A-1042"));
+    assert!(!attempt(100, 100, &stranger, b"A-1042"));
+    assert!(!attempt(100, 100, &to, b"A-1043"), "a swapped order number");
+    assert!(attempt(100, 100, &to, b"A-1042"));
 }
 
 #[test]
@@ -502,6 +503,21 @@ fn an_older_record_cannot_replace_a_newer_one() {
     assert_eq!(t.pay(&old.links(&t.env)), Err(Some(Error::StaleRecord)));
 }
 
+#[test]
+fn two_customers_can_pay_with_signatures_of_different_ages() {
+    let t = T::new(&Dns::new([8, 13, 13]));
+    let shop = Address::from_str(&t.env, C);
+    let (older, newer) = (publishing(&shop, NOW - 120), publishing(&shop, NOW - 60));
+    t.announce(&newer);
+    // Prepared before the newer signature landed. Same address, so there is nothing to protect against.
+    assert_eq!(t.pay_to(&shop, &older.links(&t.env)), Ok(shop.clone()));
+    let r = t.c().record(&t.domain).unwrap();
+    assert_eq!(r.signed_at, NOW - 60, "the newest signing time is kept");
+    // Old signatures never help an address settle.
+    t.at(NOW + 2 * HOUR);
+    assert!(!t.announce(&older).settled);
+}
+
 // ---------- a domain that changes hands ----------
 
 #[test]
@@ -600,7 +616,7 @@ fn held_money_is_claimed_once_by_the_domain() {
     let mut dns = Dns::new([8, 13, 13]);
     to_contract(&mut dns);
     let t = T::new(&dns);
-    let n = t.c().hold(&t.payer, &t.domain, &t.token, &100, &(NOW + DAY));
+    let n = t.c().hold(&t.payer, &t.domain, &t.token, &100, &(NOW + DAY), &Bytes::new(&t.env));
     assert_eq!((n, t.balance(&t.payer), t.balance(&t.id)), (1, 900, 100));
     t.announce(&dns);
     t.at(NOW + HOUR);
@@ -618,7 +634,7 @@ fn another_domain_cannot_claim_held_money() {
     let dns = Dns::new([8, 13, 13]);
     let t = T::new(&dns);
     let bank = Bytes::from_slice(&t.env, &wire("bank.com"));
-    let n = t.c().hold(&t.payer, &bank, &t.token, &100, &(NOW + DAY));
+    let n = t.c().hold(&t.payer, &bank, &t.token, &100, &(NOW + DAY), &Bytes::new(&t.env));
     assert_eq!(refusal(t.c().try_claim(&t.payer, &n, &dns.links(&t.env))), Some(Error::WrongDomain));
     assert_eq!(t.balance(&t.id), 100);
 }
@@ -629,7 +645,7 @@ fn unclaimed_money_returns_at_the_deadline_and_not_before() {
     to_contract(&mut dns);
     let t = T::new(&dns);
     let deadline = NOW + DAY;
-    let n = t.c().hold(&t.payer, &t.domain, &t.token, &100, &deadline);
+    let n = t.c().hold(&t.payer, &t.domain, &t.token, &100, &deadline, &Bytes::new(&t.env));
     t.env.ledger().set_timestamp(deadline - 1);
     assert_eq!(refusal(t.c().try_refund(&t.payer, &n)), Some(Error::TooEarly));
     t.env.ledger().set_timestamp(deadline);
@@ -643,13 +659,53 @@ fn unclaimed_money_returns_at_the_deadline_and_not_before() {
 fn bad_amounts_and_deadlines_are_refused() {
     let dns = Dns::new([8, 13, 13]);
     let t = T::new(&dns);
-    let hold = |amount: i128, deadline: u64| t.c().try_hold(&t.payer, &t.domain, &t.token, &amount, &deadline);
+    let hold = |amount: i128, deadline: u64| t.c().try_hold(&t.payer, &t.domain, &t.token, &amount, &deadline, &Bytes::new(&t.env));
     assert_eq!(refusal(hold(0, NOW + DAY)), Some(Error::BadAmount));
     assert_eq!(refusal(hold(-5, NOW + DAY)), Some(Error::BadAmount));
     assert_eq!(refusal(hold(5, NOW - 1)), Some(Error::BadDeadline));
     assert_eq!(refusal(hold(5, NOW + HOUR + MIN_EXTRA - 1)), Some(Error::BadDeadline));
     assert_eq!(refusal(hold(5, NOW + MAX_WAIT + 1)), Some(Error::BadDeadline));
-    assert_eq!(refusal(t.c().try_pay(&t.payer, &t.domain, &t.token, &0, &t.payer, &vec![&t.env])), Some(Error::BadAmount));
+    assert_eq!(refusal(t.c().try_pay(&t.payer, &t.domain, &t.token, &0, &t.payer, &Bytes::new(&t.env), &vec![&t.env])), Some(Error::BadAmount));
+}
+
+// ---------- order numbers and people ----------
+
+#[test]
+fn an_order_number_is_kept_with_waiting_money_and_has_a_limit() {
+    let t = T::new(&Dns::new([8, 13, 13]));
+    let order = Bytes::from_slice(&t.env, b"A-1042");
+    let n = t.c().hold(&t.payer, &t.domain, &t.token, &100, &(NOW + DAY), &order);
+    assert_eq!(t.c().waiting(&t.payer, &n).unwrap().order, order);
+    let long = Bytes::from_slice(&t.env, &[b'9'; 65]);
+    let r = t.c().try_hold(&t.payer, &t.domain, &t.token, &100, &(NOW + DAY), &long);
+    assert_eq!(refusal(r), Some(Error::BadOrder));
+}
+
+#[test]
+fn a_person_at_a_domain_has_their_own_address() {
+    let mut dns = Dns::new([8, 13, 13]);
+    to_contract(&mut dns);
+    dns.owner = "alice._loaf.shop.com".into();
+    let mut t = T::new(&dns);
+    let links = dns.links(&t.env);
+    let named = |n: &str| Bytes::from_slice(&t.env, &wire(n));
+    let (alice, bob, shop) = (named("alice._loaf.shop.com"), named("bob._loaf.shop.com"), named("shop.com"));
+    // Alice's record pays Alice, never Bob or the shop.
+    for other in [bob, shop.clone()] {
+        t.domain = other;
+        t.refused(&links, Some(Error::WrongDomain));
+    }
+    t.domain = alice.clone();
+    assert!(t.pay(&links).is_ok());
+    assert!(t.c().record(&alice).is_some());
+    assert!(t.c().record(&shop).is_none());
+
+    // The shop's own record does not pay Alice.
+    let mut dns = Dns::new([8, 13, 13]);
+    to_contract(&mut dns);
+    let mut t = T::new(&dns);
+    t.domain = Bytes::from_slice(&t.env, &wire("alice._loaf.shop.com"));
+    t.refused(&dns.links(&t.env), Some(Error::WrongDomain));
 }
 
 // ---------- real domains ----------

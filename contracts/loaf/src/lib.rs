@@ -19,7 +19,9 @@ const MIN_EXTRA: u64 = 300;
 /// Short enough that a domain lapsing after the payment cannot normally be resold before the refund.
 const MAX_WAIT: u64 = 30 * DAY;
 const LEDGERS_PER_DAY: u32 = 17_280;
-/// Label holding the payment record: `_loaf.<domain>`.
+/// Longest order number.
+const MAX_ORDER: u32 = 64;
+/// Label holding the payment record: `_loaf.<domain>`, or `<person>._loaf.<domain>`.
 const LABEL: &[u8; 6] = b"\x05_loaf";
 const TAG: &[u8; 7] = b"v=loaf1";
 const ADDR: &[u8; 6] = b" addr=";
@@ -53,6 +55,8 @@ pub enum Error {
     NotSettled = 21,
     /// The proven address is not the one the payer approved.
     WrongAddress = 22,
+    /// The order number is too long.
+    BadOrder = 23,
 }
 
 /// The newest proven address for a domain.
@@ -82,6 +86,7 @@ pub struct Waiting {
     pub token: Address,
     pub amount: i128,
     pub deadline: u64,
+    pub order: Bytes,
 }
 
 #[contracttype]
@@ -112,6 +117,7 @@ pub struct Paid {
     pub to: Address,
     pub token: Address,
     pub amount: i128,
+    pub order: Bytes,
 }
 
 #[contractevent]
@@ -124,6 +130,7 @@ pub struct Held {
     pub token: Address,
     pub amount: i128,
     pub deadline: u64,
+    pub order: Bytes,
 }
 
 #[contractevent]
@@ -212,17 +219,34 @@ fn known(env: &Env, domain: &Bytes) -> Option<Record> {
     env.storage().persistent().get(&Key::Record(domain.clone()))
 }
 
+/// The DNS name that must hold `name`'s record. A person at a domain is written `<person>._loaf.<domain>`,
+/// which already is that name; anything else is a domain and gets the label in front.
+fn record_name(env: &Env, name: &Bytes) -> Bytes {
+    let label = Bytes::from_array(env, LABEL);
+    let person = 1 + name.get(0).unwrap_or(0) as u32;
+    if person > 1 && name.len() > person + label.len() && name.slice(person..person + label.len()) == label {
+        return name.clone();
+    }
+    let mut out = label;
+    out.append(name);
+    out
+}
+
+fn check_order(env: &Env, order: &Bytes) {
+    if order.len() > MAX_ORDER {
+        panic_with_error!(env, Error::BadOrder)
+    }
+}
+
 fn prove_address(env: &Env, domain: &Bytes, links: &Vec<Link>) -> (Address, dnssec::Proof) {
     let proof = dnssec::verify(env, &roots(env), links);
-    let mut expected = Bytes::from_array(env, LABEL);
-    expected.append(domain);
-    if proof.owner != expected {
+    if proof.owner != record_name(env, domain) {
         panic_with_error!(env, Error::WrongDomain)
     }
     (address_in(env, &proof.records), proof)
 }
 
-/// Remembers a proof. An older signature never replaces a newer one, and a changed address starts settling
+/// Remembers a proof. An older signature never changes the address, and a changed address starts settling
 /// again. Settling needs a signature made `delay` after the first one, so somebody who controlled the domain
 /// only briefly cannot finish it.
 fn remember(env: &Env, domain: &Bytes, address: &Address, proof: &dnssec::Proof) -> Record {
@@ -241,11 +265,16 @@ fn remember(env: &Env, domain: &Bytes, address: &Address, proof: &dnssec::Proof)
     let old = known(env, domain);
     let fresh = old.as_ref().is_none_or(|k| k.address != *address);
     if let Some(k) = old {
-        if proof.inception < k.signed_at || (proof.inception == k.signed_at && fresh) {
+        if fresh && proof.inception <= k.signed_at {
             panic_with_error!(env, Error::StaleRecord)
         }
         if !fresh {
-            next = Record { signed_at: proof.inception, expires: proof.expires, ..k };
+            // Two payers may hold signatures of different ages for the same address. Both are fine; keep the newer.
+            next = if proof.inception > k.signed_at {
+                Record { signed_at: proof.inception, expires: proof.expires, ..k }
+            } else {
+                k
+            };
             if !next.settled && now >= next.ready_at && proof.inception >= next.first_signed + delay {
                 next.settled = true;
                 next.trusted = None;
@@ -313,9 +342,20 @@ impl Loaf {
 
     /// Proves `domain`'s address and pays it in the same transaction, if it is `to`, the address the payer
     /// saw and signed for. Refused while a changed address is settling.
-    /// `domain` is in lowercase DNS wire form.
-    pub fn pay(env: Env, from: Address, domain: Bytes, token: Address, amount: i128, to: Address, links: Vec<Link>) {
-        from.require_auth_for_args((domain.clone(), token.clone(), amount, to.clone()).into_val(&env));
+    /// `domain` is in lowercase DNS wire form. `order` is the shop's own order number, or empty.
+    #[allow(clippy::too_many_arguments)]
+    pub fn pay(
+        env: Env,
+        from: Address,
+        domain: Bytes,
+        token: Address,
+        amount: i128,
+        to: Address,
+        order: Bytes,
+        links: Vec<Link>,
+    ) {
+        from.require_auth_for_args((domain.clone(), token.clone(), amount, to.clone(), order.clone()).into_val(&env));
+        check_order(&env, &order);
         if amount <= 0 {
             panic_with_error!(&env, Error::BadAmount)
         }
@@ -328,7 +368,7 @@ impl Loaf {
             panic_with_error!(&env, Error::AddressChanged)
         }
         TokenClient::new(&env, &token).transfer(&from, &to, &amount);
-        Paid { domain, from, to, token, amount }.publish(&env);
+        Paid { domain, from, to, token, amount, order }.publish(&env);
     }
 
     /// Puts a domain's current address on record and starts its settling time. Anyone may call it.
@@ -338,8 +378,17 @@ impl Loaf {
     }
 
     /// Holds money for a domain with no address yet. Returns the sender's payment number.
-    pub fn hold(env: Env, from: Address, domain: Bytes, token: Address, amount: i128, deadline: u64) -> u32 {
+    pub fn hold(
+        env: Env,
+        from: Address,
+        domain: Bytes,
+        token: Address,
+        amount: i128,
+        deadline: u64,
+        order: Bytes,
+    ) -> u32 {
         from.require_auth();
+        check_order(&env, &order);
         if amount <= 0 {
             panic_with_error!(&env, Error::BadAmount)
         }
@@ -369,9 +418,9 @@ impl Loaf {
         }
 
         let key = Key::Waiting(from.clone(), number);
-        store.set(&key, &Waiting { domain: domain.clone(), token: token.clone(), amount, deadline });
+        store.set(&key, &Waiting { domain: domain.clone(), token: token.clone(), amount, deadline, order: order.clone() });
         store.extend_ttl(&key, live, live);
-        Held { domain, from, number, token, amount, deadline }.publish(&env);
+        Held { domain, from, number, token, amount, deadline, order }.publish(&env);
         number
     }
 
