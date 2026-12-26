@@ -286,7 +286,7 @@ export function createApp({ chain, store, keeper, ops, network, contract, fetche
     ["POST", /^\/domains\/([^/]+)\/announce$/, (m) => announce(domainOf(m[1])), "relay"],
     ["GET", /^\/unclaimed$/, () => ({ domains: unclaimed() })],
     ...(demo ? [
-      ["POST", /^\/demo\/shops$/, () => demo.lease(), "relay"],
+      ["POST", /^\/demo\/shops$/, (_, __, who) => demo.lease(who), "relay"],
       ["POST", /^\/demo\/shops\/([0-9a-f]{24})\/(steal|pay|restore)$/, (m) => demo.act(m[1], m[2]), "relay"],
     ] : []),
     ["GET", /^\/activity$/, () => ({ payments: store.recent(20).map(view) })],
@@ -353,7 +353,7 @@ export function createApp({ chain, store, keeper, ops, network, contract, fetche
       const route = found.find(([m]) => m === req.method);
       if (!route) throw new ApiError(405, "wrong-method", "Wrong method.");
       if (route[3]) limit(caller(req), route[3]);
-      send(200, await route[2](route[1].exec(path), req.method === "POST" ? await body(req) : null));
+      send(200, await route[2](route[1].exec(path), req.method === "POST" ? await body(req) : null, caller(req)));
     } catch (e) {
       if (e.demo) return send(409, { error: { code: "demo", message: e.message } });
       if (e instanceof ApiError) return send(e.status, { error: { code: e.code, message: e.message }, ...e.extra });

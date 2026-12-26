@@ -5,12 +5,12 @@ import { buildProof, paymentName } from "../lib/dns.mjs";
 import { calls, explain } from "../lib/loaf.mjs";
 
 const PRICE = 1_000_000n; // 0.1 XLM
-const LEASE = 10 * 60;
+const LEASE = 6 * 60;
 const seconds = () => Math.floor(Date.now() / 1000);
 const refuse = (message) => Object.assign(new Error(message), { demo: true });
 
 /** `chain` relays from the practice customer's account, so it both pays the shop and covers the fees. */
-export function createDemo({ chain, contract, dns, owner, thief, token, explorer, store, delay, size = 8, log = console.log }) {
+export function createDemo({ chain, contract, dns, owner, thief, token, explorer, store, delay, size = 12, log = console.log }) {
   const ops = calls(contract);
   const shops = new Map(JSON.parse(store.meta("demo-shops") ?? "[]"));
   const save = () => store.setMeta("demo-shops", JSON.stringify([...shops]));
@@ -54,8 +54,10 @@ export function createDemo({ chain, contract, dns, owner, thief, token, explorer
     }
   }
 
-  function lease() {
+  const holders = new Map();
+  function lease(visitor = "") {
     const now = seconds();
+    if ([...shops].filter(([n, s]) => s.lease && s.until > now && holders.get(n) === visitor).length >= 3) throw refuse("You already have three practice shops open. Wait a few minutes.");
     const free = [...shops].find(([, s]) => s.state === "ready" && !(s.lease && s.until > now) && !s.stolen);
     if (!free) {
       const next = Math.min(...[...shops.values()].map((s) => (s.lease ? s.until : s.readyAt ?? now + delay)));
@@ -63,6 +65,7 @@ export function createDemo({ chain, contract, dns, owner, thief, token, explorer
     }
     const [name, s] = free;
     Object.assign(s, { lease: randomBytes(12).toString("hex"), until: now + LEASE });
+    holders.set(name, visitor);
     save();
     return { id: s.lease, shop: name, owner, thief, contract, explorer: `${explorer}/contract/${contract}`, price: "0.1 XLM", settleSeconds: delay, until: s.until };
   }
