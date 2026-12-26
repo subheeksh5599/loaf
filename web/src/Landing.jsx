@@ -44,11 +44,11 @@ export function Landing() {
 
         <Rise className="split">
           <div>
-            <h2>Try to steal from circle.com.</h2>
-            <p>Open its real, signed records and write in your own address. The contract on Stellar checks the signature itself, and refuses.</p>
-            <Link to="/app/fake" className="button">Try to fake it</Link>
+            <h2>Steal the domain. You still don't get paid.</h2>
+            <p>When a website's address changes, the contract stops direct payments until the new one has stayed published. The owner's old address works again the moment they take the domain back.</p>
+            <Link to="/app/steal" className="button">Steal a shop</Link>
           </div>
-          <Shot name="fake" alt="Loaf refusing an edited record for circle.com" />
+          <Shot name="steal" alt="Loaf refusing a payment to a shop whose address was just changed" />
         </Rise>
 
         <Rise className="split flip">
@@ -60,9 +60,18 @@ export function Landing() {
           <Shot name="pay" alt="Leaving money for a website that has not joined Loaf yet" />
         </Rise>
 
+        <Rise className="split">
+          <div>
+            <h2>Edit circle.com's record. See if it works.</h2>
+            <p>Open its real, signed records and write in your own address. The contract on Stellar checks the signature itself, and refuses.</p>
+            <Link to="/app/fake" className="button">Fake a record</Link>
+          </div>
+          <Shot name="fake" alt="Loaf refusing an edited record for circle.com" />
+        </Rise>
+
         <Rise className="owner">
           <h2>Own a domain? Make it your payment address.</h2>
-          <div><p>Add one line to your domain, and anyone can pay you by typing your website. There is no new name to buy.</p>
+          <div><p>Add one line to your domain, and anyone can pay you by typing your website. There is no new name to buy. Make payment links with your order numbers, or put a pay button on your site.</p>
             <Link to="/app/get-paid" className="button">Get paid by name</Link></div>
         </Rise>
 
@@ -71,7 +80,7 @@ export function Landing() {
           <Link to="/app/payments">See all payments</Link>
         </Rise>
       </main>
-      <footer><span>Loaf runs on Stellar testnet. The money is test money.</span><Link to="/app">Open the app</Link></footer>
+      <footer><span>Loaf runs on Stellar testnet. The money is test money.</span><Link to="/app/build">Build with Loaf</Link></footer>
     </div>
   );
 }

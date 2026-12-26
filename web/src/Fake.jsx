@@ -65,7 +65,7 @@ export default function Fake() {
   return (
     <section className="page">
       <div>
-        <h1>Try to fake it</h1>
+        <h1>Fake a record</h1>
         <p className="lead">These are the real records of {real?.name ?? "a real website"}, signed by its owner. Change anything and see if the contract believes you.</p>
         <form className="order" onSubmit={(e) => { e.preventDefault(); load(domain); }}>
           <label>Website

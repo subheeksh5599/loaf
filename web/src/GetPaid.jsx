@@ -1,21 +1,14 @@
 import { useEffect, useState } from "react";
 import deployment from "../../deployments/testnet.json";
 import { api, isAddress, short, when } from "./api.js";
+import { Copy } from "./Copy.jsx";
 import { Loaf } from "./Loaf.jsx";
 import { Payments, usePayments } from "./Payments.jsx";
+import { ShopTools } from "./ShopTools.jsx";
 import { useDomain } from "./useDomain.js";
 import { useAccount } from "./wallet.js";
 
 const minutes = Math.ceil(deployment.settleSeconds / 60);
-
-function Copy({ label, value }) {
-  const [copied, setCopied] = useState(false);
-  useEffect(() => setCopied(false), [value]);
-  return (
-    <div className="copy"><span>{label}</span><code>{value}</code>
-      <button type="button" className="second" onClick={() => navigator.clipboard.writeText(value).then(() => setCopied(true))}>{copied ? "Copied" : "Copy"}</button></div>
-  );
-}
 
 export function GetPaid() {
   const account = useAccount();
@@ -38,6 +31,18 @@ export function GetPaid() {
     const t = setInterval(() => document.visibilityState === "visible" && d.again(), 25000);
     return () => clearInterval(t);
   }, [s, d.again]);
+
+  // The settling time starts when the address is first put on record, so do it as soon as the owner's record is live.
+  async function register() {
+    setBusy(true);
+    setNote(null);
+    try {
+      const r = await api(`/domains/${d.name}/announce`, {});
+      setNote(r.firstTime ? "Stellar is slow right now. Try again in a minute." : null);
+      d.again();
+    } catch (e) { setNote(e.message); }
+    setBusy(false);
+  }
 
   async function collect() {
     setBusy(true);
@@ -62,7 +67,7 @@ export function GetPaid() {
           <p className="lead">Prove the website is yours by adding one line to its DNS. Only someone who controls the domain can do that. Typing a name here changes nothing.</p>
           <form className="order" onSubmit={(e) => e.preventDefault()}>
             <label>Your website
-              <input value={text} onChange={(e) => setText(e.target.value)} placeholder="yourshop.com" autoCapitalize="none" autoCorrect="off" spellCheck="false" inputMode="url" maxLength="253" />
+              <input value={text} onChange={(e) => setText(e.target.value)} placeholder="yourshop.com or alice@yourshop.com" autoCapitalize="none" autoCorrect="off" spellCheck="false" inputMode="url" maxLength="253" />
             </label>
             <label>Your Stellar address
               <input className="mono" value={address} onChange={(e) => setTyped(e.target.value)} placeholder="G… or C…" autoCapitalize="characters" autoCorrect="off" spellCheck="false" maxLength="56" aria-invalid={!!address && !isAddress(address)} />
@@ -80,11 +85,17 @@ export function GetPaid() {
                   <b>{live ? `${s === "changed" ? "Address changed to" : "Payments go to"} ${short(d.info.address)}` : `Prove you control ${d.name}: add this TXT record to its DNS`}</b>
                   {s === "changed" && <p>Payments are paused until at least {when(d.info.readyAt)}. If you did not change it, someone else controls your DNS: fix the record now, and the old address works again at once.</p>}
                   {signed && !["ready", "changed", "no-record"].includes(s) && <p className="bad">{d.info.message}</p>}
-                  {live && isAddress(address) && address !== d.info.address && <p>To change it to {short(address)}, replace the record's value:</p>}
-                  {(!live || address !== d.info.address) && (isAddress(address)
+                  {live && typed !== null && isAddress(address) && address !== d.info.address && <p>To change it to {short(address)}, replace the record's value:</p>}
+                  {(!live || (typed !== null && address !== d.info.address)) && (isAddress(address)
                     ? <>{!live && <Copy label="Name" value={d.info.recordName} />}<Copy label="Value" value={`v=loaf1 addr=${address}`} /></>
                     : !live && <p>Enter your Stellar address above to get the record.</p>)}
                 </li>
+                {live && s === "ready" && <li className={d.info.settled ? "ok" : "todo"}>
+                  <b>{d.info.settled ? "Address settled" : "Let the address settle"}</b>
+                  {!d.info.settled && (d.info.firstTime
+                    ? <><p>Put it on record once. After {minutes} minutes it can collect waiting money, and nobody can swap it without a pause.</p><button type="button" className="second" onClick={register} disabled={busy}>{busy ? "Putting it on record…" : "Put it on record"}</button></>
+                    : <p>On record. It settles by itself soon after {when(d.info.readyAt)}. You can already be paid directly.</p>)}
+                </li>}
               </ol>
             )}
             {sums && <div className="receipt"><p><b>{sums} is waiting for {d.name}.</b> {s === "ready" ? `It arrives by itself once your address has been up for ${minutes} minutes.` : `It arrives by itself about ${minutes} minutes after your record is live.`}</p>
@@ -94,6 +105,7 @@ export function GetPaid() {
         </div>
         <Loaf domain={d.name ?? text} tone={s === "ready" ? "ready" : s === "changed" || s === "not-registered" ? "stop" : s ? "wait" : "plain"} status={d.loading ? "Checking…" : s === "ready" ? "Ready to be paid" : s === "not-registered" ? "Does not exist" : s === "changed" ? "Address just changed" : s === "unsigned" ? "DNSSEC is off" : s ? "Not proven yet" : "Type your website"} />
       </section>
+      {s === "ready" && <ShopTools name={d.name} />}
       {d.info && s !== "not-registered" && <Payments title={`Payments to ${d.name}`} empty="No payments to this website yet." data={data} />}
     </>
   );

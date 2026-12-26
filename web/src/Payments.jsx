@@ -34,7 +34,7 @@ export function Payments({ title, empty, data, mine }) {
         {data.list?.map((p) => (
           <li key={`${p.createdTx}${p.number ?? ""}`}>
             <b className="amount">{p.amount} {p.token}</b>
-            <span className="who">to <b>{p.domain}</b><small>from {short(p.from)}, {when(p.createdAt)}</small></span>
+            <span className="who">to <b>{p.domain}</b><small>{p.order && `Order ${p.order}, `}from {short(p.from)}, {when(p.createdAt)}</small></span>
             <span className={`state ${p.status}`}>
               {LABEL[p.status]}
               {p.status === "waiting" && <small>{now < p.deadline ? `until ${when(p.deadline)}` : "going back now"}</small>}

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { cleanDomain } from "../../lib/dns.mjs";
+import { cleanName } from "../../lib/dns.mjs";
 import { api } from "./api.js";
 
 /** Looks a typed name up as the person types. `info` always belongs to the text on screen. */
@@ -8,7 +8,7 @@ export function useDomain(text) {
   const [round, setRound] = useState(0);
   const latest = useRef(0);
   let name = null;
-  try { name = cleanDomain(text); } catch { /* still typing */ }
+  try { name = cleanName(text); } catch { /* still typing */ }
 
   useEffect(() => {
     if (!name) return;

@@ -16,8 +16,10 @@ export function Pay() {
   const account = useAccount();
   const query = new URLSearchParams(location.search);
   const [text, setText] = useState(query.get("to") ?? "");
-  const [amount, setAmount] = useState("1.5");
-  const [token, setToken] = useState("XLM");
+  const [amount, setAmount] = useState(query.get("amount") ?? "1.5");
+  const [token, setToken] = useState(query.get("token") === "USDC" ? "USDC" : "XLM");
+  const [ref, setRef] = useState(query.get("order") ?? "");
+  const asked = useRef(!!query.get("order")).current;
   const [wait, setWait] = useState(604800);
   const [step, setStep] = useState(null);
   const [error, setError] = useState(null);
@@ -57,7 +59,7 @@ export function Pay() {
   const pay = () => run(async () => {
     setDone(null);
     setStep("prepare");
-    const order = { mode: ready ? "pay" : "hold", from: account.address, domain: d.name, token, amount, confirm: warnings.length > 0 };
+    const order = { mode: ready ? "pay" : "hold", from: account.address, domain: d.name, token, amount, order: ref.trim(), confirm: warnings.length > 0 };
     const [{ assertPayment, NETWORKS }, p] = await Promise.all([import("../../lib/loaf.mjs"), api("/payments", { ...order, ...(!ready && { waitSeconds: wait }) })]);
     const tx = assertPayment(p.xdr, { ...order, passphrase: PASSPHRASE, contract: CONTRACT, token: NETWORKS.testnet.tokens[token], to: d.info.address });
     setStep("sign");
@@ -72,7 +74,7 @@ export function Pay() {
           <p className="lead">Type its name. The money goes to the address its owner published, and nowhere else.</p>
           <form className="order" onSubmit={(e) => { e.preventDefault(); if (account && d.info && good && !gone && !blocked) pay(); }}>
             <label>Website
-              <input value={text} onChange={(e) => { setText(e.target.value); setDone(null); setError(null); }} placeholder="yourshop.com" autoCapitalize="none" autoCorrect="off" spellCheck="false" inputMode="url" maxLength="253" />
+              <input value={text} onChange={(e) => { setText(e.target.value); setDone(null); setError(null); }} placeholder="yourshop.com or alice@yourshop.com" autoCapitalize="none" autoCorrect="off" spellCheck="false" inputMode="url" maxLength="253" />
             </label>
             <div className="row">
               <label>Amount
@@ -82,6 +84,9 @@ export function Pay() {
                 <select value={token} onChange={(e) => setToken(e.target.value)}><option>XLM</option><option>USDC</option></select>
               </label>
             </div>
+            {(asked || ref || ready) && <label>{asked ? "Order number" : "Order number, if the shop gave you one"}
+              <input value={ref} onChange={(e) => setRef(e.target.value.replace(/[^\w .#:+-]/g, ""))} readOnly={asked} maxLength="64" />
+            </label>}
             {d.info && !ready && !gone && (
               <div className="note">
                 {changed
@@ -126,7 +131,7 @@ function Receipt({ done, retry, busy }) {
   const invite = `${sum} is waiting for ${done.domain}. Collect it before ${when(done.deadline ?? 0)}: ${location.origin}/app/get-paid?domain=${done.domain}`;
   return (
     <div className="receipt" role="status">
-      <p><b>{done.mode === "pay" ? `Paid ${sum} to ${done.domain}.` : `${sum} is waiting for ${done.domain}.`}</b>{done.mode === "hold" && ` It comes back to you after ${when(done.deadline)}.`}</p>
+      <p><b>{done.mode === "pay" ? `Paid ${sum} to ${done.domain}${done.order ? ` for order ${done.order}` : ""}.` : `${sum} is waiting for ${done.domain}.`}</b>{done.mode === "hold" && ` It comes back to you after ${when(done.deadline)}.`}</p>
       <p><a href={txUrl(done.hash)} target="_blank" rel="noreferrer">See it on Stellar</a>
         <Link to="/app/payments">Your payments</Link>
         {done.mode === "hold" && <button type="button" className="link" onClick={() => navigator.clipboard.writeText(invite).then(() => setCopied(true))}>{copied ? "Message copied" : "Copy a message for them"}</button>}</p>
