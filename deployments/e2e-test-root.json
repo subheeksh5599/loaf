@@ -1,18 +1,25 @@
 {
   "note": "Test contract that trusts a private test root, not the ICANN root. The domains are fake; the transactions are real.",
-  "contract": "CDQKLEBTUFRC4UMIHVWH2OHQGEJ3SOMESNKCOT52SL6COEDXXLVAP7Z7",
-  "ranAt": "2026-12-25T16:12:37.366Z",
+  "contract": "CBCGC6LAIBKOUWJDHIGLAOEPC3OQQLKABLBMUJNC46NRFZZTK3QWUGPQ",
+  "ranAt": "2026-12-26T06:16:55.529Z",
   "transactions": {
-    "hold": "7f29fcac9bdfc27f1b13be1cbdf81ea5259c65f2d28216e0c1f33b9d7771420b",
-    "passkeyHold": "8d76f1c41ebdf4a97e9fa2ee944b5d7be93b13c77d657f2c3b287cdc07b5712a",
-    "claim": "105a405e70f2f9aa8abf27e7e1a06330290ea60910dd257881745711eef53014",
-    "pay": "75c2781264913534d8355918feb4dccedc4cdc9b4d353e48f11ce8186f77456f",
-    "passkeyPay": "40ecf357bfa593b6e7ac6fa7412500a3590c074d56910fcf4eb8d9036829426e",
-    "payUsdc": "340cc1f30a581fee3d164384c48f8bc4c705adaf8faf1353cd2edb1c931a1239",
-    "payAfterSettling": "83f0d643f6bf5ea0441b96b015638e9b4f21999fbf91be8639fc69e2c95fcf36",
-    "takenBack": "00a80c2d9be3e64a9537c5da72f30b901476357ad694f81e99e395752ad047aa",
-    "payEd25519": "587beaf76837ce3b5d97d1cf044629f2219298e5920139ec7641af7f7ea0a718",
-    "refund": "fc920651dc8d7ca25bb08fae4d9eebc737fe603699c55ed9942c4849cba28fa9",
-    "passkeyRefund": "802b61c8067fff4ab636fe0a41643b7a7aecfcc750175fbc34acbe99992dc211"
+    "hold": "6d2082ebaa0631a2235b3cd3baa26f9dd0b732d2c6d99c2c4b5be6447e708e67",
+    "passkeyHold": "eee4a7871f8f66bf23f0e3ed07907f7759123895fcc3aff714441d040738ff16",
+    "claim": "60201eaa730633bd142127f33ae08cf54593d7c055f2bd799266a1e7a5e552bf",
+    "pay": "1c0cc81a5a74c8135836762c37d060ee849f45c416330a8e0df86d6a9867fd4f",
+    "payOrder": "ab418753298086307a948eda71626114a8dab5c2e2a4f8e98358c1ec2549a2a3",
+    "payWhileResigned": "4e3a6a42c4d9a2f6e3f36a8a79774374d4bef6df29684cd86da6495e44fdfb6f",
+    "passkeyPay": "543299b72f79bbd52ff5156c658a00836299da28ef1845356a445a115b3b0663",
+    "payUsdc": "d918c8a324baaa79df1f1807bc3f2c7caab2e3d0929b370545726a1879e1c7d0",
+    "payAfterSettling": "91bee49e4bc2f90e3fec8aa9aeb7595b6f5a3d59b01e74b3516a93967a888fd1",
+    "payPerson": "ee20374a2e319c91e34149433438bc0dfd0f7eb46ac6a56d2f64fe4e80f4134d",
+    "split": "33fc51346b5a294c063b19d212d39e07def1cce6d9a243a5094226cf1b38ecc3",
+    "splitContract": "CARP7QN7WRRY4UQ34XLVFX3TAMFVPBW5D7TFUDJ72LX4LKAULRY6YPPW",
+    "stolen": "0865cc0b4ed51e0072cdaee60e77ed2e5be6a1450816fdc88a9ad22a55d97cd5",
+    "recoveredAndPaid": "7d6d1b30399d65b8715d91dae02d5e12bec4892f8669dc69c53b92c196d89b38",
+    "takenBack": "7157c8763eb73dabbbde54d4e6038da647af8f15df07f563b4126691f0409a4e",
+    "payEd25519": "210719117ac86c9a257776508a94d7f82298a8de1b37d23915edc6e88c36c6d7",
+    "refund": "9f9c9a4cf61dcb7ae902e6409d0976ab56a7ccc22ce816ee315fe9f5a3b96114",
+    "passkeyRefund": "64f71a4076031e736576f11a20fb5de79111e19ef9a96540dc24c353cb724312"
   }
 }

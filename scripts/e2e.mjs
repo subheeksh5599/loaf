@@ -1,18 +1,19 @@
 // Full run on Stellar testnet through the real HTTP server, with real payments.
-// DNS is the private one in test/fake-dns.mjs, so this uses its own TEST contract that trusts that root.
+// DNS is the private one in demo/dns.mjs, so this uses its own TEST contract that trusts that root.
 import { execFileSync } from "node:child_process";
 import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import assert from "node:assert/strict";
 import * as S from "@stellar/stellar-sdk";
-import { buildProof } from "../lib/dns.mjs";
+import { buildProof, nameWire } from "../lib/dns.mjs";
 import { approvalPayload, assertApproval, assertCancel, assertPayment, calls, explain, formatAmount, NETWORKS, signApproval } from "../lib/loaf.mjs";
+import { createDemo } from "../demo/shops.mjs";
 import { createApp } from "../server/app.mjs";
 import { createChain } from "../server/chain.mjs";
 import { createKeeper } from "../server/keeper.mjs";
 import { createStore } from "../server/store.mjs";
-import { fakeDns } from "../test/fake-dns.mjs";
+import { fakeDns } from "../demo/dns.mjs";
 import { passkey } from "../test/passkey.mjs";
 
 const network = { name: "testnet", ...NETWORKS.testnet };
@@ -37,7 +38,7 @@ const db = join(mkdtempSync(join(tmpdir(), "loaf-")), "e2e.db");
 let store, keeper, app, url;
 async function boot() {
   store = createStore(db);
-  keeper = createKeeper({ chain, store, ops, contract, startLedger, fetcher: dns.fetcher, checkEvery: 10, log: (m) => console.log("  keeper:", m) });
+  keeper = createKeeper({ chain, store, ops, contract, startLedger, fetcher: dns.fetcher, checkEvery: 10, delay, log: (m) => console.log("  keeper:", m) });
   app = createApp({ chain, store, keeper, ops, network, contract, fetcher: dns.fetcher, delay });
   await new Promise((r) => app.listen(0, "127.0.0.1", r));
   url = `http://127.0.0.1:${app.address().port}`;
@@ -62,7 +63,7 @@ async function order(mode, domain, amount, extra) {
   const token = extra?.token ?? "XLM";
   const prepared = await post("/payments", { mode, from: payer.publicKey(), domain, token, amount, ...extra });
   if (prepared.error) return prepared;
-  const tx = assertPayment(prepared.xdr, { passphrase: network.passphrase, contract, mode, from: payer.publicKey(), domain, token: network.tokens[token], amount, to: prepared.to });
+  const tx = assertPayment(prepared.xdr, { passphrase: network.passphrase, contract, mode, from: payer.publicKey(), domain, token: network.tokens[token], amount, to: prepared.to, order: extra?.order });
   tx.sign(payer);
   return { signed: tx.toXDR(), sent: await post("/transactions", { xdr: tx.toXDR() }) };
 }
@@ -123,6 +124,30 @@ assert.equal(await xlm(shop) - before, 12_500_000n);
 proof.pay = paid.sent.hash;
 console.log("paid shop.test 1.25 XLM directly", paid.sent.hash);
 
+// 3a. An order number the shop can look up.
+{
+  const o = await order("pay", "shop.test", "1.5", { order: "A-1042" });
+  assert.equal(o.sent.status, "success");
+  const seen = await until("the order", async () => { const x = await get("/domains/shop.test/orders/A-1042"); return x.received.XLM && x; }, 40);
+  assert.deepEqual([seen.received, seen.payments[0].createdTx], [{ XLM: "1.5" }, o.sent.hash]);
+  proof.payOrder = o.sent.hash;
+  console.log("order A-1042 paid and found by the shop", o.sent.hash);
+}
+
+// 3a2. A newer signature lands while a payer is still approving. Their payment must still go through.
+{
+  const p = await post("/payments", { mode: "pay", from: payer.publicKey(), domain: "shop.test", token: "XLM", amount: "0.5" });
+  await sleep(2);
+  const { links } = await buildProof("_loaf.shop.test", { fetcher: dns.fetcher });
+  assert.equal((await chain.relay(ops.announce("shop.test", links))).status, "success");
+  const tx = S.TransactionBuilder.fromXDR(p.xdr, network.passphrase);
+  tx.sign(payer);
+  const r = await post("/transactions", { xdr: tx.toXDR() });
+  assert.equal(r.status, "success", JSON.stringify(r).slice(0, 500));
+  proof.payWhileResigned = r.hash;
+  console.log("payment survived a newer signature landing first", r.hash);
+}
+
 // 3b. The same shop, paid by the passkey wallet.
 {
   const asked = { mode: "pay", from: wallet, domain: "shop.test", token: "XLM", amount: "2" };
@@ -175,12 +200,58 @@ console.log("paid shop.test 1.25 XLM directly", paid.sent.hash);
   console.log("changed address refused by the server and by the contract");
   await until("the new address to settle", async () => (await get("/domains/shop.test")).status === "ready", 120);
   const moved = await order("pay", "shop.test", "1");
-  assert.equal(moved.sent.to, shop2.publicKey());
+  assert.equal(moved.sent?.to, shop2.publicKey(), JSON.stringify(moved).slice(0, 900));
   proof.payAfterSettling = moved.sent.hash;
   dns.set("shop.test", [`v=loaf1 addr=${shop.publicKey()}`], oldSigned);
   await sleep(21);
   assert.equal((await order("pay", "shop.test", "1")).error.code, "stale-record");
   console.log("paid once settled; replayed old record refused", moved.sent.hash);
+}
+
+// 4a. A person at a domain, then another contract paying both names through Loaf.
+{
+  dns.set("alice@shop.test", [`v=loaf1 addr=${relayer.publicKey()}`]);
+  dns.set("shop.test", [`v=loaf1 addr=${shop2.publicKey()}`]);
+  await sleep(21);
+  const alice = await order("pay", "alice@shop.test", "0.75");
+  assert.deepEqual([alice.sent.status, alice.sent.to], ["success", relayer.publicKey()]);
+  proof.payPerson = alice.sent.hash;
+  console.log("paid alice@shop.test", alice.sent.hash);
+  await until("both names to settle", async () => (await chain.read(ops.resolve("alice@shop.test"))) && (await chain.read(ops.resolve("shop.test"))), 150);
+
+  const split = new S.Contract(execFileSync("stellar", ["contract", "deploy", "--wasm", "target/wasm32v1-none/release/split.wasm", "--source", "loaf-deployer", "--network", "testnet", "--", "--loaf", contract], { stdio: ["ignore", "pipe", "ignore"] }).toString().trim());
+  const field = (k, val) => new S.xdr.ScMapEntry({ key: S.xdr.ScVal.scvSymbol(k), val });
+  const share = (name, amount) => S.xdr.ScVal.scvMap([field("amount", S.nativeToScVal(amount, { type: "i128" })), field("domain", S.xdr.ScVal.scvBytes(Buffer.from(nameWire(name))))]);
+  const run = (...shares) => chain.prepare(payer.publicKey(), split.call("split", new S.Address(payer.publicKey()).toScVal(), new S.Address(network.tokens.XLM).toScVal(), S.xdr.ScVal.scvVec(shares)));
+  await assert.rejects(run(share("shop.test", 10_000_000n), share("silent.test", 1n)), "one unknown name must stop the whole split");
+  const before = await xlm(shop2);
+  const tx = S.TransactionBuilder.fromXDR(await run(share("shop.test", 20_000_000n), share("alice@shop.test", 10_000_000n)), network.passphrase);
+  tx.sign(payer);
+  const r = await chain.submit(tx);
+  assert.equal(r.status, "success");
+  assert.equal(await xlm(shop2) - before, 20_000_000n);
+  proof.split = r.hash;
+  proof.splitContract = split.contractId();
+  console.log("another contract split 3 XLM between two names", r.hash);
+}
+
+// 4c. The practice shop from the website: stolen, refused, recovered, paid.
+{
+  const customer = await fund();
+  const demo = createDemo({ chain: createChain({ rpc: network.rpc, passphrase: network.passphrase, relayer: customer.secret() }), contract, dns, owner: shop.publicKey(), thief: shop2.publicKey(), token: network.tokens.XLM, explorer: network.explorer, store, delay, size: 1 });
+  await until("a practice shop", async () => { await demo.tend(); return [...demo.shops.values()][0].state === "ready"; }, 200);
+  const s = demo.lease();
+  assert.throws(() => demo.lease(), /in use/);
+  const stolen = await demo.act(s.id, "steal");
+  assert.deepEqual([stolen.address, stolen.settled], [shop2.publicKey(), false]);
+  const thiefHad = await xlm(shop2);
+  assert.equal((await demo.act(s.id, "pay")).refused, "changed");
+  assert.equal(await xlm(shop2), thiefHad, "the thief got nothing");
+  assert.equal((await demo.act(s.id, "restore")).settled, true);
+  const paid = await demo.act(s.id, "pay");
+  assert.deepEqual([paid.paid, paid.to], [true, shop.publicKey()]);
+  Object.assign(proof, { stolen: stolen.hash, recoveredAndPaid: paid.hash });
+  console.log("practice shop stolen, payment refused, recovered and paid", stolen.hash, paid.hash);
 }
 
 // 4b. The sender changes their mind.
@@ -219,8 +290,8 @@ console.log("passkey wallet refunded automatically", back.settledTx);
 // Resending the very first payment, long after it settled, must still say it worked.
 assert.deepEqual([(await post("/transactions", { xdr: held.signed })).status, (await get(`/accounts/${wallet}/payments`)).payments.length], ["success", 2]);
 
-const list = await until("the index", async () => { const l = (await get(`/accounts/${payer.publicKey()}/payments`)).payments; return l.length === 7 && l; }, 40);
-assert.deepEqual(list.map((p) => p.status).sort(), ["claimed", "paid", "paid", "paid", "paid", "refunded", "refunded"]);
+const list = await until("the index", async () => { const l = (await get(`/accounts/${payer.publicKey()}/payments`)).payments; return l.length === 10 && l; }, 40);
+assert.deepEqual(list.map((p) => p.status).sort(), ["claimed", "paid", "paid", "paid", "paid", "paid", "paid", "paid", "refunded", "refunded"]);
 assert.equal(await chain.read(new S.Contract(network.tokens.XLM).call("balance", new S.Address(contract).toScVal())), 0n);
 const health = await get("/health");
 assert.ok(health.ok);

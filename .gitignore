@@ -10,3 +10,4 @@ NOTES.local.md
 *.db-*
 dist/
 .vercel
+.demo-keys.json
