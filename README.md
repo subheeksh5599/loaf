@@ -210,7 +210,7 @@ The server fetches proofs, prepares transactions, and pays the fees for collecti
 - Domains must use DNSSEC. Many large ones don't, including stellar.org.
 - Lookalike and registration warnings come from the server. Some endings, such as `.io` and `.co`, don't publish registration dates.
 - The root keys are fixed in the contract, so nobody can swap them. A future root key change needs a new contract.
-- Real wallet extensions and real passkeys have not been tested by hand. The automated run uses a test key and a simulated passkey.
+- A real wallet has been tried by hand by the author, but there is no recorded payment from it here. Real passkeys have not been tried. The automated run uses a test key and a simulated passkey.
 - There are no outside users yet, and no audit. Don't use it with real money.
 
 ## Run it
