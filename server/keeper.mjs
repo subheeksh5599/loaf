@@ -1,11 +1,11 @@
 import * as S from "@stellar/stellar-sdk";
 import { buildProof, paymentName, readRecord } from "../lib/dns.mjs";
-import { explain, fromWire } from "../lib/loaf.mjs";
+import { explain, fromWire, readText } from "../lib/loaf.mjs";
 
 const nowSeconds = () => Math.floor(Date.now() / 1000);
 
 /** Follows contract events, delivers waiting money when a domain joins, and refunds it when time runs out. */
-export function createKeeper({ chain, store, ops, contract, startLedger, fetcher, log = console.log, checkEvery = 60, announcesPerHour = 60 }) {
+export function createKeeper({ chain, store, ops, contract, startLedger, fetcher, log = console.log, checkEvery = 60, announcesPerHour = 60, delay = 600 }) {
   const filters = [{ type: "contract", contractIds: [contract] }];
   const status = { ledger: Number(store.meta("ledger") ?? 0), at: 0, error: null, gap: store.meta("gap") ?? null };
 
@@ -15,7 +15,7 @@ export function createKeeper({ chain, store, ops, contract, startLedger, fetcher
     if (kind === "announced") return void store.announce(fromWire(domain), v.address, Number(v.ready_at), v.changed);
     const row = {
       id: e.id, domain: fromWire(domain), from, number: v.number, token: v.token, amount: String(v.amount), to: v.to,
-      deadline: Number(v.deadline ?? 0), at: Math.floor(Date.parse(e.ledgerClosedAt) / 1000), tx: e.txHash,
+      deadline: Number(v.deadline ?? 0), order: readText(v.order), at: Math.floor(Date.parse(e.ledgerClosedAt) / 1000), tx: e.txHash,
     };
     if (kind === "held") store.held(row);
     else if (kind === "paid") store.paid(row);
@@ -87,6 +87,18 @@ export function createKeeper({ chain, store, ops, contract, startLedger, fetcher
     return run;
   }
 
+  /** Finishes settling an address: the contract wants to see it still published after the wait. */
+  async function confirm(domain) {
+    const now = nowSeconds();
+    const { links, records, signedAt } = await buildProof(paymentName(domain), { fetcher });
+    const address = readRecord(records);
+    const seen = await chain.read(ops.record(domain));
+    if (seen?.address === address && !seen.settled && (now < seen.ready_at || signedAt < Number(seen.first_signed) + delay)) return store.markSettled(domain, false, now + 300);
+    if (!seen?.settled || seen.address !== address) await announce(domain, links);
+    const after = await chain.read(ops.record(domain));
+    store.markSettled(domain, after?.settled, now + 300);
+  }
+
   /** Announces if needed, waits for the address to settle, then delivers. The contract enforces all of it. */
   async function claim(p) {
     const { links, records } = await buildProof(paymentName(p.domain), { fetcher });
@@ -105,6 +117,7 @@ export function createKeeper({ chain, store, ops, contract, startLedger, fetcher
   async function sweep() {
     const now = nowSeconds();
     for (const p of store.overdue(now - 5)) await refund(p);
+    for (const { domain } of store.unsettled(now)) await confirm(domain).catch(() => store.markSettled(domain, false, now + 600));
     for (const { domain, tries } of store.due(now)) {
       let ok = true;
       let soon = null;
@@ -146,5 +159,5 @@ export function createKeeper({ chain, store, ops, contract, startLedger, fetcher
     }
     if (!stopped) timer = setTimeout(tick, 5000);
   }
-  return { status, index, sweep, claim, refund, announce, start: tick, stop() { stopped = true; clearTimeout(timer); } };
+  return { status, index, sweep, claim, refund, announce, confirm, start: tick, stop() { stopped = true; clearTimeout(timer); } };
 }

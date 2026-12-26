@@ -7,7 +7,7 @@ import { createApp } from "../server/app.mjs";
 import { createChain } from "../server/chain.mjs";
 import { createKeeper } from "../server/keeper.mjs";
 import { createStore } from "../server/store.mjs";
-import { fakeDns } from "./fake-dns.mjs";
+import { fakeDns } from "../demo/dns.mjs";
 
 const delay = 40;
 const network = { name: "testnet", ...NETWORKS.testnet };

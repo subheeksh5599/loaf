@@ -1,26 +1,27 @@
-// TEST ONLY. A private DNS with its own root key. A contract that trusts this root is a test contract:
+// A PRACTICE DNS with its own root key, for tests and the "steal this shop" page. A contract that trusts this root is a practice contract:
 // the public deployment trusts only the ICANN root.
-import { createHash, generateKeyPairSync, sign } from "node:crypto";
-import { concat, keyTag, signedBytes, toWire, TYPE } from "../lib/dns.mjs";
+import { createHash, createPrivateKey, createPublicKey, generateKeyPairSync, sign } from "node:crypto";
+import { concat, keyTag, paymentName, signedBytes, toWire, TYPE } from "../lib/dns.mjs";
 
 const u16 = (n) => Uint8Array.of(n >> 8, n & 255);
 const u32 = (n) => Uint8Array.of(n >>> 24, (n >> 16) & 255, (n >> 8) & 255, n & 255);
 const b64 = (s) => new Uint8Array(Buffer.from(s, "base64url"));
 
-function makeKey(alg, flags) {
-  const pair = alg === 8 ? generateKeyPairSync("rsa", { modulusLength: 2048 })
+function makeKey(alg, flags, pem) {
+  const pair = pem ? { privateKey: createPrivateKey(pem), publicKey: createPublicKey(pem) } : alg === 8 ? generateKeyPairSync("rsa", { modulusLength: 2048 })
     : alg === 13 ? generateKeyPairSync("ec", { namedCurve: "P-256" }) : generateKeyPairSync("ed25519");
   const jwk = pair.publicKey.export({ format: "jwk" });
   const pub = alg === 8 ? concat(Uint8Array.of(3, 1, 0, 1), b64(jwk.n)) : alg === 13 ? concat(b64(jwk.x), b64(jwk.y)) : b64(jwk.x);
   return {
+    pem: pair.privateKey.export({ type: "pkcs8", format: "pem" }),
     alg, rdata: concat(u16(flags), Uint8Array.of(3, alg), pub),
     sign: (m) => new Uint8Array(alg === 15 ? sign(null, m, pair.privateKey) : sign("sha256", m, { key: pair.privateKey, ...(alg === 13 && { dsaEncoding: "ieee-p1363" }) })),
   };
 }
 
-export function fakeDns(extra = [], unsigned = ["plain.test", "shop.co.test"]) {
+export function fakeDns(extra = [], unsigned = ["plain.test", "shop.co.test"], saved = {}) {
   const zones = { "": 8, test: 13, "co.test": 13, "ed.test": 15, ...Object.fromEntries(extra.map((z) => [z, 13])) };
-  const keys = Object.fromEntries(Object.entries(zones).map(([z, alg]) => [z, { ksk: makeKey(alg, 257), zsk: makeKey(alg, 256) }]));
+  const keys = Object.fromEntries(Object.entries(zones).map(([z, alg]) => [z, { ksk: makeKey(alg, 257, saved[z]?.[0]), zsk: makeKey(alg, 256, saved[z]?.[1]) }]));
   const digest = (z) => createHash("sha256").update(toWire(z)).update(keys[z].ksk.rdata).digest();
   const txt = new Map();
   const state = { down: false, queries: 0 };
@@ -60,7 +61,8 @@ export function fakeDns(extra = [], unsigned = ["plain.test", "shop.co.test"]) {
 
   return {
     fetcher, state, root: digest("").toString("hex"),
-    set: (domain, values, signedAt) => txt.set(`_loaf.${domain}`, { values, signedAt }),
-    clear: (domain) => txt.delete(`_loaf.${domain}`),
+    keys: () => Object.fromEntries(Object.entries(keys).map(([z, k]) => [z, [k.ksk.pem, k.zsk.pem]])),
+    set: (name, values, signedAt) => txt.set(paymentName(name), { values, signedAt }),
+    clear: (name) => txt.delete(paymentName(name)),
   };
 }

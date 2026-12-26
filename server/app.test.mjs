@@ -2,7 +2,7 @@ import { after, before, beforeEach, test } from "node:test";
 import assert from "node:assert/strict";
 import * as S from "@stellar/stellar-sdk";
 import { approvalPayload, assertApproval, assertCancel, assertPayment, calls, explain, formatAmount, fromWire, NETWORKS, parseAmount, readApproval, signApproval } from "../lib/loaf.mjs";
-import { fakeDns } from "../test/fake-dns.mjs";
+import { fakeDns } from "../demo/dns.mjs";
 import { createApp } from "./app.mjs";
 import { createChain } from "./chain.mjs";
 import { createNames, skeleton } from "./names.mjs";
@@ -35,7 +35,7 @@ function approve(from, op, change = {}) {
   });
   const to = new S.Address(fn === "pay" ? G : contract).toScVal();
   const move = inv(change.moveToken ?? S.Address.fromScVal(args[2]).toString(), change.moveFn ?? "transfer", [args[0], change.moveTo ?? to, change.moveAmount ?? args[3]]);
-  const root = inv(change.contract ?? contract, fn, fn === "pay" ? args.slice(1, 5) : args, change.subs?.(move) ?? [move]);
+  const root = inv(change.contract ?? contract, fn, fn === "pay" ? args.slice(1, 6) : args, change.subs?.(move) ?? [move]);
   const credentials = change.borrow ? x.SorobanCredentials.sorobanCredentialsSourceAccount()
     : x.SorobanCredentials.sorobanCredentialsAddress(new x.SorobanAddressCredentials({
       address: new S.Address(from).toScAddress(), nonce: x.Int64.fromString(String(++nonce)), signatureExpirationLedger: 200, signature: x.ScVal.scvVoid(),
@@ -351,4 +351,63 @@ test("only the sender's own waiting payment can be taken back", async () => {
   assert.throws(() => assertCancel(r.body.xdr, { ...want, number: 42 }), /does not match/);
   assert.throws(() => assertCancel(build(ops.refund(payer.publicKey(), 41)).toXDR(), want), /does not match/);
   assert.equal((await post(`/payments/${payer.publicKey()}/999/cancel`, {})).code, 404);
+});
+
+test("order numbers travel with the payment and cannot be swapped", async () => {
+  const { url: u } = await second({});
+  const ask = (b) => fetch(`${u}/payments`, { method: "POST", body: JSON.stringify(order(b)) }).then((r) => r.json());
+  dns.set("ready.test", [`v=loaf1 addr=${G}`]);
+  const p = await ask({ order: " A-1042 " });
+  assert.equal(p.order, "A-1042");
+  const want = { passphrase: network.passphrase, contract, mode: "pay", from: payer.publicKey(), domain: "ready.test", token: network.tokens.XLM, amount: "1.5", to: G, order: "A-1042" };
+  assert.ok(assertPayment(p.xdr, want));
+  for (const wrong of ["A-1043", ""]) assert.throws(() => assertPayment(p.xdr, { ...want, order: wrong }), /does not match/);
+  for (const bad of ["x".repeat(65), "<b>", 7, "a/b"]) assert.equal((await ask({ order: bad })).error.code, "bad-order", String(bad));
+  const h = await ask({ order: "B 7", mode: "hold", domain: "empty.test", waitSeconds: 1200 });
+  assert.ok(assertPayment(h.xdr, { ...want, mode: "hold", domain: "empty.test", order: "B 7" }));
+  const w = await ask({ order: "C-1", from: wallet });
+  assert.throws(() => assertApproval(w.approval, { ...want, from: wallet, order: "C-2" }), /does not match/);
+  assert.ok(assertApproval(w.approval, { ...want, from: wallet, order: "C-1" }));
+});
+
+test("a shop sees what arrived for an order, and what is only waiting", async () => {
+  const s = createStore(":memory:");
+  const { url: u } = await second({}, { store: s });
+  const row = { from: payer.publicKey(), domain: "shop.test", token: network.tokens.XLM, at: now(), tx: "t", to: G, order: "42" };
+  s.paid({ ...row, id: "1", amount: "15000000" });
+  s.paid({ ...row, id: "2", amount: "5000000" });
+  s.paid({ ...row, id: "3", amount: "9000000", order: "43" });
+  s.held({ ...row, number: 1, amount: "30000000", deadline: now() + 900 });
+  const get = (p) => fetch(u + p).then((r) => r.json());
+  const o = await get("/domains/shop.test/orders/42");
+  assert.deepEqual([o.received, o.waiting, o.payments.length], [{ XLM: "2" }, { XLM: "3" }, 3]);
+  assert.deepEqual((await get("/domains/other.test/orders/42")).received, {});
+  assert.deepEqual((await get("/unclaimed")).domains.map((d) => [d.domain, d.waiting]), [["shop.test", { XLM: "3" }]]);
+});
+
+test("people have their own names, separate from the website", async () => {
+  dns.set("alice@ready.test", [`v=loaf1 addr=${other}`]);
+  dns.set("ready.test", [`v=loaf1 addr=${G}`]);
+  const { url: u } = await second({}, { similar: (d) => (d === "ready.test" ? "real.test" : null) });
+  const get = (p) => fetch(u + p).then((r) => r.json());
+  const a = await get("/domains/Alice@Ready.test");
+  assert.deepEqual([a.domain, a.status, a.address, a.recordName, a.warnings[0].similarTo], ["alice@ready.test", "ready", other, "alice._loaf.ready.test", "alice@real.test"]);
+  assert.equal((await get("/domains/alice._loaf.ready.test")).domain, "alice@ready.test", "one person, one spelling");
+  const bob = await get("/domains/bob@ready.test");
+  assert.deepEqual([bob.status, bob.message], ["no-record", "bob@ready.test has not added a payment record yet."]);
+  for (const bad of ["a.b@ready.test", "-a@ready.test", "a@b@ready.test"]) assert.equal((await get(`/domains/${bad}`)).error?.code, "bad-domain", bad);
+  const op = ops.record("alice@ready.test").body().invokeHostFunctionOp().hostFunction().invokeContract().args()[0];
+  assert.equal(fromWire(S.scValToNative(op)), "alice@ready.test");
+});
+
+test("other apps can check an address against a website", async () => {
+  dns.set("ready.test", [`v=loaf1 addr=${G}`]);
+  const { url: u } = await second({});
+  const check = (a) => fetch(`${u}/domains/ready.test/verify/${a}`).then((r) => r.json());
+  assert.deepEqual([(await check(G)).match, (await check(G)).safe], [true, false], "right address, but not settled yet");
+  records.set("ready.test", { address: G, trusted: null, signed_at: 1n, first_signed: 1n, ready_at: 2n, settled: true, changed: false });
+  assert.equal((await check(G)).safe, true);
+  assert.deepEqual([(await check(other)).match, (await check(other)).safe], [false, false]);
+  records.delete("ready.test");
+  assert.equal((await check("nope")).error.code, "bad-address");
 });
