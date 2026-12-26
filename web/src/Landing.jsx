@@ -80,7 +80,7 @@ export function Landing() {
           <Link to="/app/payments">See all payments</Link>
         </Rise>
       </main>
-      <footer><span>Loaf runs on Stellar testnet. The money is test money.</span><Link to="/app/build">Build with Loaf</Link></footer>
+      <footer><span>Loaf runs on Stellar testnet. The money is test money.</span><span><a href="/demo.mp4">Watch the demo</a> &nbsp; <Link to="/app/build">Build with Loaf</Link></span></footer>
     </div>
   );
 }

@@ -9,6 +9,7 @@
 ![Network](https://img.shields.io/badge/network-Stellar%20testnet-22170f)
 [![License: MIT](https://img.shields.io/badge/license-MIT-ffd95a)](LICENSE)
 
+[![Watch the demo](https://img.shields.io/badge/watch-the%20demo%201%3A38-ffd95a)](https://loafpay.vercel.app/demo.mp4)
 [![Open the app](https://img.shields.io/badge/open-loafpay.vercel.app-a34a14)](https://loafpay.vercel.app)
 [![Steal a shop](https://img.shields.io/badge/try-steal%20a%20shop-a8201a)](https://loafpay.vercel.app/app/steal)
 [![API](https://img.shields.io/badge/docs-API-22170f)](docs/API.md)
@@ -20,6 +21,12 @@ Loaf lets you type `shop.com` instead of a 56-character Stellar address. The sho
 ```
 the name you typed  =  the domain that signed the record  =  the address that gets the money
 ```
+
+## Demo
+
+[![Watch the demo: a stolen shop is refused payment](web/public/shots/film.jpg)](https://loafpay.vercel.app/demo.mp4)
+
+98 seconds, recorded on the live site as timed captures. The voice is synthetic. The stolen shop is a practice one, because we can't break into a real domain.
 
 ## Try it in three minutes
 
@@ -49,6 +56,7 @@ Everything runs on Stellar **testnet**.
 
 ## Table of contents
 
+- [Demo](#demo)
 - [The problem](#the-problem)
 - [How it works](#how-it-works)
 - [When a domain is stolen](#when-a-domain-is-stolen)
